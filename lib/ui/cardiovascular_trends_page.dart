@@ -14,8 +14,13 @@ import 'cardiovascular_model_panel.dart';
 import 'ring_share_page.dart';
 
 class CardiovascularTrendsPage extends StatefulWidget {
-  const CardiovascularTrendsPage({required this.controller, super.key});
+  const CardiovascularTrendsPage({
+    required this.controller,
+    this.recordsOnly = false,
+    super.key,
+  });
   final AppController controller;
+  final bool recordsOnly;
 
   @override
   State<CardiovascularTrendsPage> createState() =>
@@ -28,7 +33,9 @@ class _CardiovascularTrendsPageState extends State<CardiovascularTrendsPage> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final title = ringText(context, '心血管趋势', 'Cardiovascular trends');
+    final title = widget.recordsOnly
+        ? ringText(context, '历史血压与趋势', 'Blood pressure and trend history')
+        : ringText(context, '心血管趋势', 'Cardiovascular trends');
     final style =
         AppBarTheme.of(context).titleTextStyle ??
         Theme.of(context).textTheme.titleLarge!;
@@ -79,6 +86,7 @@ class _CardiovascularTrendsPageState extends State<CardiovascularTrendsPage> {
               c.isMetricAvailableInRelease(HealthMetric.steps),
             )),
             controller: c,
+            recordsOnly: widget.recordsOnly,
           );
         },
       ),
@@ -87,8 +95,13 @@ class _CardiovascularTrendsPageState extends State<CardiovascularTrendsPage> {
 }
 
 class _TrendBody extends StatefulWidget {
-  const _TrendBody({required this.controller, super.key});
+  const _TrendBody({
+    required this.controller,
+    required this.recordsOnly,
+    super.key,
+  });
   final AppController controller;
+  final bool recordsOnly;
   @override
   State<_TrendBody> createState() => _TrendBodyState();
 }
@@ -464,7 +477,7 @@ class _TrendBodyState extends State<_TrendBody> {
                       ),
                     ),
                   ),
-                if (input != null)
+                if (input != null && !widget.recordsOnly)
                   CardiovascularModelPanel(
                     key: ValueKey(modelKey),
                     needsMoreDays: !input.hasTrend,
@@ -486,7 +499,7 @@ class _TrendBodyState extends State<_TrendBody> {
                     report: report,
                     days: daily,
                     series: contextSeries,
-                    insights: insights,
+                    insights: widget.recordsOnly ? const [] : insights,
                     pressureName: source == null ? '' : sourceName(source),
                     rows: rows,
                     controller: widget.controller,

@@ -1,6 +1,63 @@
 part of 'app_controller.dart';
 
 extension RingExperienceController on AppController {
+  bool get canLoadCardiovascularHealth =>
+      ringExperience && isAuthenticated && !_accountTransitioning;
+
+  Future<CardioView> loadCardiovascularHealth(
+    int days,
+    CardioSelection selection,
+  ) async {
+    final result = await cardiovascularRequest(
+      'GET',
+      'risk-age',
+      query: {
+        for (final entry in cardioPeriodInput(days, selection).entries)
+          entry.key: '${entry.value}',
+      },
+    );
+    return CardioView.fromJson(result);
+  }
+
+  Future<Map<String, Object?>> cardiovascularRequest(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, Object?>? data,
+  }) => ringRequest(method, 'cardiovascular/$path', query: query, data: data);
+
+  Future<CardioSelection> readCardioSelection() async {
+    final owner = ringExperienceOwner;
+    final raw = await safeSecureStorage.read(
+      key: _ringLocalKey(homeHealthCardOwner, 'cardio-selected-pressure'),
+    );
+    if (raw == null || owner != ringExperienceOwner || _accountTransitioning) {
+      return defaultCardioSelection;
+    }
+    final row = ringMap(jsonDecode(raw));
+    final key = row['key'];
+    return key is String &&
+            RegExp(r'^(reference|watch):[a-f0-9-]{36}$').hasMatch(key)
+        ? (key: key, restingConfirmed: row['restingConfirmed'] == true)
+        : defaultCardioSelection;
+  }
+
+  Future<void> saveCardioSelection(CardioSelection selection) async {
+    if (!canLoadCardiovascularHealth) return;
+    final key = _ringLocalKey(homeHealthCardOwner, 'cardio-selected-pressure');
+    if (selection.key == null) {
+      await safeSecureStorage.delete(key: key);
+    } else {
+      await safeSecureStorage.write(
+        key: key,
+        value: jsonEncode({
+          'key': selection.key,
+          'restingConfirmed': selection.restingConfirmed,
+        }),
+      );
+    }
+  }
+
   // Local pressure trends are available on both phone platforms. Wearable
   // readings still follow the release policy for the individual metric.
   bool get canOpenCardiovascularTrends =>

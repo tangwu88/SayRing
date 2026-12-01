@@ -136,19 +136,9 @@ class HealthPage extends StatelessWidget {
                   Icons.monitor_heart_outlined,
                   color: SaydianColors.blue,
                 ),
-                title: Text(
-                  ringText(context, '心血管趋势', 'Cardiovascular trends'),
-                ),
+                title: Text(cardiovascularTitle(context)),
                 trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    settings: const RouteSettings(
-                      name: 'cardiovascular-trends',
-                    ),
-                    builder: (_) =>
-                        CardiovascularTrendsPage(controller: controller),
-                  ),
-                ),
+                onTap: () => openCardiovascularHealth(context, controller),
               ),
             ),
         ],

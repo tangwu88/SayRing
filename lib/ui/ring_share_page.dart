@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../domain/models.dart';
+import '../domain/cardiovascular_health.dart';
 import '../domain/ring_experience.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../l10n/ui_labels.dart';
@@ -49,6 +50,13 @@ const _labels = <String, (String, String, String)>{
   'recordDays': ('有记录天数', 'Days recorded', ''),
   'stress': ('压力', 'Stress', ''),
   'bloodGlucose': ('血糖', 'Blood glucose', 'mmol/L'),
+  'heartAge': ('估算心血管年龄', 'Estimated heart age', ''),
+  'risk10yPercent': (
+    '未来 10 年首次心血管事件风险',
+    '10-year risk of a first cardiovascular event',
+    '',
+  ),
+  'cardioInsight': ('AI 解读摘选', 'AI insight', ''),
 };
 
 String ringShareField(BuildContext context, String key) {
@@ -57,6 +65,17 @@ String ringShareField(BuildContext context, String key) {
 }
 
 String ringShareValue(BuildContext context, String key, Object value) {
+  final locale = Localizations.localeOf(context);
+  final concise = NumberFormat('0.##', locale.toLanguageTag());
+  if (key == 'cardioInsight') {
+    return '${ringMap(value)[locale.languageCode == 'zh' ? 'zh' : 'en'] ?? ''}';
+  }
+  if (key == 'heartAge') {
+    return '${value is num ? concise.format(value) : value}${ringText(context, ' 岁', ' years')}';
+  }
+  if (key == 'risk10yPercent' && value is num) {
+    return cardioRiskPercent(value, concise.format);
+  }
   final unit = _labels[key]?.$3 ?? '';
   final text = value is num
       ? NumberFormat(
@@ -72,6 +91,7 @@ String ringSnapshotTitle(BuildContext context, String kind) => switch (kind) {
   'health' => ringText(context, '健康记录', 'Health record'),
   'workout' => ringText(context, '运动记录', 'Workout'),
   'week' => ringText(context, '我的这一周', 'My week'),
+  'cardiovascular' => ringText(context, '心血管健康', 'Cardiovascular health'),
   _ => 'Say Ring',
 };
 

@@ -42,6 +42,7 @@ import '../l10n/global_locale_controller.dart';
 import 'api_client.dart';
 import 'ai_chat_failure.dart';
 import 'cardiovascular_model.dart';
+import '../domain/cardiovascular_health.dart';
 import '../domain/home_health_cards.dart';
 import 'app_payment_bridge.dart';
 import 'app_notification_service.dart';
@@ -66,6 +67,7 @@ import 'wechat_auth_bridge.dart';
 import 'user_message.dart';
 import 'read_only_health_service.dart';
 import 'module_visibility_service.dart';
+import 'app_distribution.dart';
 
 part 'app_controller_health_reminders.dart';
 part 'app_controller_ring_experience.dart';
@@ -120,6 +122,7 @@ class AppController extends ChangeNotifier {
     List<Duration>? pushRegistrationRetryDelays,
     this._allowAutomaticWearableRestore = true,
     this.generalAiEnabled = true,
+    this.distributionChannel = AppDistribution.channel,
     bool wellnessOnly = false,
     WellnessReleasePolicy? healthReadPolicy,
     this.moduleVisibility,
@@ -425,6 +428,20 @@ class AppController extends ChangeNotifier {
   bool _readOnlyHealthSyncQueued = false;
   int? _u19PolicyRefreshSyncGeneration;
   bool get isWellnessOnly => healthReleasePolicy.enabled;
+  final String distributionChannel;
+
+  /// Play 首版不发起数字内容的站外支付；已有报告和有效次数继续使用。
+  bool get healthReportPurchasesAvailable => !AppDistribution.usesGooglePlay(
+    defaultTargetPlatform,
+    distributionChannel: distributionChannel,
+  );
+
+  /// Play 首版暂不开放公开评价；举报、屏蔽和审核闭环完善后再开放。
+  /// 只影响本渠道的入口与提交，不删除已有评价，不影响实物订单和售后。
+  bool get publicShopReviewsAvailable => !AppDistribution.usesGooglePlay(
+    defaultTargetPlatform,
+    distributionChannel: distributionChannel,
+  );
   bool get healthAlertsAvailable => !isWellnessOnly;
   String? get u19HealthReadNotice {
     final policy = healthReleasePolicy;
@@ -1203,13 +1220,18 @@ class AppController extends ChangeNotifier {
     required String orderItemId,
     required int rating,
     required String content,
-  }) => _globalCommerceAccountRequest(
-    (api) => api.createGlobalShopReview(
-      orderItemId: orderItemId,
-      rating: rating,
-      content: content,
-    ),
-  );
+  }) {
+    if (!publicShopReviewsAvailable) {
+      throw const FeatureNotConfiguredException('此版本暂不开放公开评价');
+    }
+    return _globalCommerceAccountRequest(
+      (api) => api.createGlobalShopReview(
+        orderItemId: orderItemId,
+        rating: rating,
+        content: content,
+      ),
+    );
+  }
 
   Future<List<GlobalCareRelationship>> globalCareRelationships() async {
     final generation = _sessionGeneration;
@@ -3324,11 +3346,15 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<int> listBondedDevicesForSelection() async {
+  Future<int> listBondedDevicesForSelection({
+    bool preserveCandidates = false,
+  }) async {
     if (!canSearchForDevice || !supportsBondedDeviceSelection) {
       return 0;
     }
-    scannedDevices = const [];
+    // 先扫描再补充系统缓存时，不能清掉本轮刚发现的附近戒指。
+    // 独立发起恢复查询仍沿用原行为；轮次和账号校验继续隔离迟到结果。
+    if (!preserveCandidates) scannedDevices = const [];
     // 搜索和恢复共用轮次。权限弹窗、系统缓存或 SDK 的结果，都可能在用户离开后才回来。
     final scan = ++_deviceScanGeneration, session = _sessionGeneration;
     bool current() =>
@@ -9174,9 +9200,9 @@ class AppController extends ChangeNotifier {
     final profileFuture = api.getHealthProfile();
     final eligibilityFuture = api.getHealthReportEligibility();
     final entitlementFuture = api.getHealthReportEntitlements();
-    final offersFuture = api.getHealthReportOffers(
-      platform: _healthReportPlatform,
-    );
+    final offersFuture = healthReportPurchasesAvailable
+        ? api.getHealthReportOffers(platform: _healthReportPlatform)
+        : Future.value(const <HealthReportOffer>[]);
     final reportsFuture = api.getHealthReports();
     return HealthReportDashboard(
       profile: await profileFuture,
@@ -9208,7 +9234,19 @@ class AppController extends ChangeNotifier {
   Future<HealthReportSummary> createHealthReport() async {
     _requireAiVisible();
     if (session == null) throw const ApiException('请先登录后生成健康报告');
-    return _requiredHealthReportApi.createHealthReport();
+    final api = _requiredHealthReportApi;
+    if (!healthReportPurchasesAvailable) {
+      final generation = _sessionGeneration;
+      final eligibility = await api.getHealthReportEligibility();
+      _requireAiVisible();
+      if (!_isCurrentSessionGeneration(generation)) {
+        throw const ApiException('账号已变更，请重新打开页面');
+      }
+      if (!eligibility.eligible || eligibility.availableCredits <= 0) {
+        throw const ApiException('暂无可用分析次数');
+      }
+    }
+    return api.createHealthReport();
   }
 
   SayRingSleepReportApi get _sleepReportApi {
@@ -9288,6 +9326,9 @@ class AppController extends ChangeNotifier {
   }) async {
     _requireAiVisible();
     if (session == null) throw const ApiException('请先登录后购买健康报告');
+    if (!healthReportPurchasesAvailable) {
+      throw const FeatureNotConfiguredException('暂不提供报告购买');
+    }
     if (!report.needsPayment) {
       throw const ApiException('当前报告不需要购买');
     }

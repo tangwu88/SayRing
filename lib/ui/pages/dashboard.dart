@@ -227,6 +227,20 @@ class DashboardPage extends StatelessWidget {
                     ],
                     if (controller.canOpenSleepOverview) ...[
                       _SleepQuickCard(controller: controller),
+                      SizedBox(
+                        height: controller.canOpenCardiovascularTrends
+                            ? 12
+                            : 20,
+                      ),
+                    ],
+                    if (controller.canOpenCardiovascularTrends) ...[
+                      CardiovascularHomeCard(
+                        key: ValueKey((
+                          controller.ringExperienceOwner,
+                          controller.canLoadCardiovascularHealth,
+                        )),
+                        controller: controller,
+                      ),
                       const SizedBox(height: 20),
                     ],
                     _SectionTitle(

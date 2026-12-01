@@ -1,0 +1,138 @@
+import 'ring_experience.dart';
+
+class CardioPressure {
+  CardioPressure.fromJson(Map<String, Object?> json)
+    : key = json['key'] as String,
+      at = DateTime.parse(json['observedAt'] as String).toLocal(),
+      watch = json['source'] == 'cuff_watch',
+      model = json['model'] as String?,
+      systolic = json['systolic'] as num,
+      diastolic = json['diastolic'] as num,
+      count = ringRows(json['readings']).length;
+
+  final String key;
+  final DateTime at;
+  final bool watch;
+  final String? model;
+  final num systolic, diastolic;
+  final int count;
+}
+
+class CardioRisk {
+  CardioRisk.fromJson(Map<String, Object?> json)
+    : status = json['status'] as String,
+      on = DateTime.parse(json['evaluatedOn'] as String),
+      actualAge = json['actualAge'] as num?,
+      age = switch (ringMap(json['riskAge'])) {
+        {'kind': 'estimate', 'years': final num years} => years,
+        {'kind': 'below_range'} => '<30',
+        {'kind': 'above_range'} => '>74',
+        _ => null,
+      },
+      riskPercent = json['risk10yPercent'] as num?,
+      issues = (json['issues'] as List).whereType<String>().toSet(),
+      pressure = json['pressure'] == null
+          ? null
+          : CardioPressure.fromJson(ringMap(json['pressure']));
+
+  final String status;
+  final DateTime on;
+  final num? actualAge, riskPercent;
+  final Object? age;
+  final Set<String> issues;
+  final CardioPressure? pressure;
+  bool get ready => status == 'READY' && age != null && riskPercent != null;
+}
+
+class CardioTrend {
+  CardioTrend.fromJson(Map<String, Object?> json)
+    : key = json['key'] as String,
+      metric = json['metric'] as String,
+      unit = json['unit'] as String,
+      reference = json['kind'] == 'reference',
+      points = {
+        for (final point in ringRows(json['points']))
+          if (point['date'] case final String date)
+            if (point[json['kind'] == 'reference' ? 'value' : 'eligibleValue']
+                case final num value when value.isFinite)
+              date: value,
+      };
+
+  final String key, metric, unit;
+  final bool reference;
+  final Map<String, num> points;
+}
+
+class CardioReport {
+  CardioReport.fromJson(Map<String, Object?> json)
+    : id = json['id'] as String,
+      status = json['status'] as String,
+      on = DateTime.parse(
+        (json['generatedAt'] ?? json['createdAt']) as String,
+      ).toLocal(),
+      digest = json['inputDigest'] as String,
+      risk = CardioRisk.fromJson(ringMap(json['risk'])),
+      content = ringMap(json['content']),
+      english = ringMap(json['english']),
+      evidence = ringRows(json['evidence']);
+
+  final String id, status, digest;
+  final DateTime on;
+  final CardioRisk risk;
+  final Map<String, Object?> content, english;
+  final List<Map<String, Object?>> evidence;
+  bool get running => status == 'QUEUED' || status == 'GENERATING';
+  bool get ready => status == 'READY' && content.isNotEmpty;
+  bool get failed => status == 'FAILED' || status == 'REVOKED';
+}
+
+class CardioView {
+  CardioView.fromJson(Map<String, Object?> json)
+    : risk = CardioRisk.fromJson(ringMap(json['risk'])),
+      pressures = ringRows(
+        json['pressureOptions'],
+      ).map(CardioPressure.fromJson).toList(growable: false),
+      digest = json['inputDigest'] as String,
+      report = json['report'] == null
+          ? null
+          : CardioReport.fromJson(ringMap(json['report'])),
+      window = ringMap(ringMap(json['trends'])['period']),
+      trends = ringRows(ringMap(json['trends'])['series'])
+          .map(CardioTrend.fromJson)
+          .where((series) => series.points.isNotEmpty)
+          .toList(growable: false),
+      availability = ringMap(json['availability']),
+      share = ringMap(json['shareCard']);
+
+  final CardioRisk risk;
+  final List<CardioPressure> pressures;
+  final String digest;
+  final CardioReport? report;
+  final List<CardioTrend> trends;
+  final Map<String, Object?> window, availability, share;
+
+  bool get stale => report != null && report!.digest != digest;
+  bool get canGenerate => availability['canGenerate'] == true;
+  int get credits => availability['credits'] as int? ?? 0;
+  Set<String> get blocks =>
+      (availability['blocks'] as List? ?? const []).whereType<String>().toSet();
+  List<String> get dates => (window['dates'] as List? ?? const [])
+      .whereType<String>()
+      .toList(growable: false);
+}
+
+typedef CardioSelection = ({String? key, bool restingConfirmed});
+
+const CardioSelection defaultCardioSelection = (
+  key: null,
+  restingConfirmed: false,
+);
+
+Map<String, Object?> cardioPeriodInput(int days, CardioSelection selection) => {
+  'days': days,
+  if (selection.key != null) 'pressureKey': selection.key,
+  if (selection.restingConfirmed) 'restingConfirmed': true,
+};
+
+String cardioRiskPercent(num value, String Function(num) format) =>
+    value > 0 && value < .01 ? '<${format(.01)}%' : '${format(value)}%';

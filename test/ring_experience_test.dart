@@ -25,6 +25,7 @@ import 'package:saydian_app/services/ring_firmware.dart';
 import 'package:saydian_app/services/secure_vault.dart';
 import 'package:saydian_app/services/wearable_bridge.dart';
 import 'package:saydian_app/ui/cardiovascular_trends_page.dart';
+import 'package:saydian_app/ui/cardiovascular_health_page.dart';
 import 'package:saydian_app/ui/global_care_page.dart';
 import 'package:saydian_app/ui/pages.dart';
 import 'package:saydian_app/ui/ring_share_page.dart';
@@ -35,6 +36,97 @@ import 'package:saydian_app/services/app_update_service.dart';
 import 'package:saydian_app/ui/app_theme.dart';
 
 class _OfflineRingApi extends Fake implements SaydianApi, GlobalAccountApi {}
+
+class _SharedCardioApi extends _ConnectedRingApi {
+  final periods = <String?>[];
+  Map<String, Object?>? sent;
+
+  @override
+  Future<Map<String, Object?>> requestRing(
+    Session expected,
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, Object?>? data,
+  }) async {
+    if (path == 'cardiovascular/shares') {
+      sent = data;
+      return {'id': 'cardio-share'};
+    }
+    if (path != 'cardiovascular/risk-age') {
+      return super.requestRing(
+        expected,
+        method,
+        path,
+        query: query,
+        data: data,
+      );
+    }
+    periods.add(query?['days']);
+    final day = query?['days'] == '30' ? '2026-11-26' : '2026-11-27';
+    final digest = 'cardio-fixture-$day';
+    final risk = {
+      'status': 'READY',
+      'evaluatedOn': day,
+      'actualAge': 45,
+      'riskAge': {'kind': 'estimate', 'years': 46.8},
+      'risk10yPercent': .5,
+      'issues': [],
+    };
+    return {
+      'risk': risk,
+      'inputDigest': digest,
+      'pressureOptions': [],
+      'trends': {
+        'period': {
+          'dates': ['2026-11-25', day],
+        },
+        'series': [
+          {
+            'key': 'heart_rate',
+            'metric': 'HEART_RATE',
+            'unit': 'bpm',
+            'points': [
+              {'date': day, 'eligibleValue': 70},
+            ],
+          },
+        ],
+      },
+      'availability': {'canGenerate': true, 'credits': 2, 'blocks': []},
+      'report': {
+        'id': 'report-fixture',
+        'status': 'READY',
+        'createdAt':
+            '$day'
+            'T11:00:00Z',
+        'inputDigest': digest,
+        'risk': risk,
+        'content': {
+          'summary': [
+            {'text': '心率记录可供回看。'},
+          ],
+          'suggestions': [
+            {'text': '继续记录。'},
+          ],
+        },
+        'english': {
+          'summary': [
+            {'text': 'Your heart rate records are ready to review.'},
+          ],
+          'suggestions': [
+            {'text': 'Keep collecting your records.'},
+          ],
+        },
+      },
+      'shareCard': {
+        'age': 46.8,
+        'risk10yPercent': .5,
+        'date': day,
+        'insight': {'zh': '我留意了自己的心率。', 'en': 'I tracked my heart rate.'},
+      },
+    };
+  }
+}
 
 class _ConnectedRingApi extends _OfflineRingApi
     implements RingExperienceApi, GlobalCareApi {
@@ -759,15 +851,15 @@ void main() {
   }
 
   for (final (platform, language, title, saveLabel) in [
-    (TargetPlatform.android, 'zh', '心血管趋势', '保存到本机'),
+    (TargetPlatform.android, 'zh', '心血管健康', '保存到本机'),
     (
       TargetPlatform.android,
       'en',
-      'Cardiovascular trends',
+      'Cardiovascular health',
       'Save on this phone',
     ),
-    (TargetPlatform.iOS, 'zh', '心血管趋势', '保存到本机'),
-    (TargetPlatform.iOS, 'en', 'Cardiovascular trends', 'Save on this phone'),
+    (TargetPlatform.iOS, 'zh', '心血管健康', '保存到本机'),
+    (TargetPlatform.iOS, 'en', 'Cardiovascular health', 'Save on this phone'),
   ]) {
     testWidgets(
       'health opens the offline pressure trend at 2x text ($language)',
@@ -798,7 +890,14 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text(title), findsNothing);
+        final overview = find.byKey(
+          const Key('home-cardiovascular-health-entry'),
+        );
+        await tester.scrollUntilVisible(overview.hitTestable(), 160);
+        expect(
+          find.descendant(of: overview, matching: find.text(title)),
+          findsOneWidget,
+        );
         final catalog = find.text(language == 'zh' ? '全部数据' : 'All data');
         await tester.scrollUntilVisible(catalog.hitTestable(), 230);
         await tester.pumpAndSettle();
@@ -814,6 +913,15 @@ void main() {
           findsOneWidget,
         );
         await tester.tap(entry);
+        await tester.pumpAndSettle();
+        expect(find.byType(CardiovascularHealthPage), findsOneWidget);
+        final history = find.text(
+          language == 'zh'
+              ? '查看历史血压与趋势'
+              : 'View blood pressure and trend history',
+        );
+        await tester.scrollUntilVisible(history.hitTestable(), 175);
+        await tester.tap(history);
         await tester.pumpAndSettle();
         expect(find.byType(CardiovascularTrendsPage), findsOneWidget);
         final add = find.byKey(const Key('record-pressure-reference'));
@@ -859,6 +967,84 @@ void main() {
         ]);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
+  for (final (platform, language) in [
+    (TargetPlatform.iOS, 'en'),
+    (TargetPlatform.android, 'zh'),
+  ]) {
+    testWidgets(
+      'shared cardio report and one-tap system sharing at 2x ($platform $language)',
+      (tester) async {
+        FlutterSecureStorage.setMockInitialValues({});
+        final native = _recordNativeShares(tester);
+        final api = _SharedCardioApi()
+          ..availability.complete({'sharing': true});
+        final controller =
+            AppController(
+                MemorySessionVault(),
+                api,
+                MemoryHealthStore(),
+                _DisconnectedRing(),
+              )
+              ..session = Session(
+                accessToken: 'fixture',
+                refreshToken: '',
+                expiresAt: DateTime.utc(2099),
+                memberId: 'cardio-fixture',
+                accountKey: 'global:cardio-fixture',
+                displayName: 'Synthetic',
+              );
+        addTearDown(controller.dispose);
+        await controller.refreshRingCapabilities();
+        await tester.binding.setSurfaceSize(const Size(320, 720));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: Locale(language),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: CardiovascularHealthPage(controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('cardio-heart-age')), findsOneWidget);
+        final risk = find.byKey(const Key('cardio-risk-percent'));
+        await tester.scrollUntilVisible(risk.hitTestable(), 160);
+        expect(tester.widget<Text>(risk).data, '0.5%');
+        final days = find.byKey(const ValueKey('cardio-days-30'));
+        await tester.scrollUntilVisible(days.hitTestable(), 185);
+        await tester.tap(days);
+        await tester.pumpAndSettle();
+        expect(api.periods, ['7', '30']);
+        final summary = find.text(
+          language == 'zh'
+              ? '心率记录可供回看。'
+              : 'Your heart rate records are ready to review.',
+        );
+        await tester.scrollUntilVisible(summary.hitTestable(), 165);
+        final share = find.byKey(const Key('cardio-share-report'));
+        await tester.scrollUntilVisible(share.hitTestable(), 180);
+        await tester.tap(share);
+        await tester.pumpAndSettle();
+        expect(api.sent, containsPair('reportId', 'report-fixture'));
+        expect(api.sent, isNot(contains('snapshot')));
+        expect(api.sent, containsPair('days', 30));
+        expect(native.single.method, 'share');
+        expect(
+          native.single.arguments['text'],
+          RingLink.url('share', api.sent!['token'] as String).toString(),
+        );
+        expect(tester.takeException(), isNull);
       },
       variant: TargetPlatformVariant.only(platform),
     );

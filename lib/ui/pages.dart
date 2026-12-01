@@ -1,5 +1,5 @@
 import '../services/ring_firmware.dart';
-import 'cardiovascular_trends_page.dart';
+import 'cardiovascular_health_page.dart';
 import 'ring_share_page.dart';
 import 'ring_week_page.dart';
 import 'widgets/adaptive_action_pair.dart';
