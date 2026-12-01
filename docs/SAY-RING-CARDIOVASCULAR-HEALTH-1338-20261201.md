@@ -45,3 +45,10 @@
 - iOS Debug 和开发签名 Profile、Android Debug 和 QA Release 通过。iOS 使用命令行指定 iOS 15 作为本次 Xcode 27 构建目标。15 Pro Max 覆盖安装并回读 1.0.16 (1339)，已启动。真机读报告前设备连接中断，未取得同会员对照结论。
 
 测试包见 `build/cardiovascular-health-1339`。已部署大屏的 AI 资格由原服务处理。写入、授权和扣次使用隔离测试资料。
+
+## 1339 Android 真机调试准备
+
+2026-12-01，基于本地 `db77ccb` 及远端等内容树的 `fbbe459`。复用上节已通过构建的 Android 1339 Debug，用原发行证书签署设备调试包 `build/cardiovascular-health-1339/SayRing-1.0.16-1339-Android-Device-Debug.apk`。
+
+- `apksigner verify` 确认签名与本机保存的 1317 正式 APK 相同，`zipalign -c -P 16 4` 通过，`aapt dump badging` 回读 `cn.saydian.ring`、1.0.16 (1339)、可附加调试及双 ARM 架构。首次签署两次打开同一口令流后到达 EOF，改用 PKCS12 同一口令后签署成功。
+- 多次 `adb devices -l`、`adb mdns services` 和 USB 枚举均未发现安卓真机。安装、手机现装签名比对、Flutter 调试连接和报告读取待设备可访问后执行。
