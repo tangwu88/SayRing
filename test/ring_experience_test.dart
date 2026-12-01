@@ -1306,29 +1306,56 @@ void main() {
         final risk = find.byKey(const Key('cardio-risk-percent'));
         await tester.scrollUntilVisible(risk.hitTestable(), 160);
         expect(tester.widget<Text>(risk).data, '0.50%');
+        final basis = find.byKey(const Key('cardio-model-disclosure'));
         final source = find.byKey(const Key('cardio-model-source'));
-        await tester.scrollUntilVisible(source.hitTestable(), 160);
-        expect(
-          find.descendant(
-            of: source,
-            matching: find.text(
-              language == 'zh'
-                  ? '根据美国 Framingham 模型计算'
-                  : 'Based on the U.S. Framingham model',
-            ),
-          ),
-          findsOneWidget,
+        final wearHint = find.text(
+          language == 'zh'
+              ? '为使评估更具参考价值，请连续配戴一周以上'
+              : 'For a more informative assessment, wear your device consistently for at least one week.',
         );
+        await tester.scrollUntilVisible(basis.hitTestable(), 160);
+        expect(source, findsNothing);
+        expect(wearHint, findsNothing);
+        await tester.tap(basis);
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(source.hitTestable(), 160);
+        final sourceText = find.descendant(
+          of: source,
+          matching: find.text(
+            language == 'zh'
+                ? '根据美国 Framingham 模型计算，AI 模型解读趋势'
+                : 'U.S. Framingham model for risk, AI model for trends',
+          ),
+        );
+        expect(sourceText, findsOneWidget);
+        expect(tester.widget<Text>(sourceText).style?.fontSize, 13);
+        expect(wearHint, findsOneWidget);
+        expect(tester.widget<Text>(wearHint).style?.fontSize, 13);
+        await tester.ensureVisible(basis);
+        await tester.pumpAndSettle();
+        await tester.tap(basis);
+        await tester.pumpAndSettle();
+        expect(source, findsNothing);
+        expect(wearHint, findsNothing);
         final inputs = find.byKey(const Key('cardio-assessment-inputs'));
         await tester.scrollUntilVisible(inputs.hitTestable(), 160);
         await tester.tap(inputs);
         await tester.pumpAndSettle();
         expect(find.text('120 / 80 mmHg'), findsOneWidget);
-        expect(
-          find.text(language == 'zh' ? '编辑基本资料' : 'Edit profile'),
-          findsOneWidget,
+        final sheet = find.byType(BottomSheet);
+        final editProfile = find.text(
+          language == 'zh' ? '编辑基本资料' : 'Edit profile',
         );
-        await tester.tap(inputs);
+        await tester.scrollUntilVisible(
+          editProfile.hitTestable(),
+          140,
+          scrollable: find.descendant(
+            of: sheet,
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(editProfile.hitTestable(), findsOneWidget);
+        await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         final days = find.byKey(const ValueKey('cardio-days-30'));
         await tester.scrollUntilVisible(days.hitTestable(), 185);
