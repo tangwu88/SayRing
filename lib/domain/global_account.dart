@@ -60,6 +60,12 @@ class GlobalAccountIdentity {
   };
 }
 
+typedef RegistrationAnalysisNotice = ({
+  String version,
+  String locale,
+  String path,
+});
+
 class GlobalAuthCapabilities {
   const GlobalAuthCapabilities({
     required this.email,
@@ -69,6 +75,7 @@ class GlobalAuthCapabilities {
     this.verificationRequired = true,
     this.consentVersion,
     this.legal = const {},
+    this.registrationAnalysis = const {},
     this.recoveryEmail = false,
     this.recoverySms = false,
     this.loginEmail = false,
@@ -85,6 +92,7 @@ class GlobalAuthCapabilities {
   final bool verificationRequired;
   final String? consentVersion;
   final Map<String, String> legal;
+  final Map<String, RegistrationAnalysisNotice> registrationAnalysis;
   final bool recoveryEmail;
   final bool recoverySms;
   final bool loginEmail;
@@ -138,6 +146,16 @@ class GlobalAuthCapabilities {
         if (data['legal'] case final Map entries)
           for (final key in ['userAgreement', 'privacyPolicy'])
             if (entries[key] case {'path': final String path}) key: path,
+      },
+      registrationAnalysis: {
+        if (data['registrationAnalysis'] case final Map entries)
+          for (final key in ['health', 'sleep', 'cycle'])
+            if (entries[key] case {
+              'version': final String version,
+              'locale': final String locale,
+              'path': final String path,
+            })
+              key: (version: version, locale: locale, path: path),
       },
     );
   }

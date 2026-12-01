@@ -80,7 +80,6 @@ class _GlobalPageController extends Fake implements AppController {
   @override
   bool canOpenHealthReminderEvent(String? id) => false;
   bool reviewed = false;
-  bool mismatch = false;
   bool granted = false;
   String? selectedCategory;
   String? requestedArticle;
@@ -205,15 +204,6 @@ class _GlobalPageController extends Fake implements AppController {
           }),
         ],
       );
-
-  @override
-  Future<Map<String, Object?>> globalLegalDocument(String path) async => {
-    'title': 'Reviewed health analysis information',
-    'locale': 'en',
-    'version': mismatch ? 'outdated-v1' : 'reviewed-en-v2',
-    'contentHtml':
-        '<p>Approved analysis information for this account.</p><script>doNotShowThis()</script>',
-  };
 
   @override
   Future<void> setHealthAnalysisConsent(bool value, {String? version}) async {
@@ -584,17 +574,9 @@ void main() {
             .onPressed,
         isNull,
       );
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('health-analysis-consent-grant')),
-        200,
-      );
       expect(
-        tester
-            .widget<TextButton>(
-              find.byKey(const Key('health-analysis-consent-grant')),
-            )
-            .onPressed,
-        isNull,
+        find.byKey(const Key('health-analysis-consent-grant')),
+        findsNothing,
       );
       await tester.scrollUntilVisible(
         find.text('Existing English report'),
@@ -607,61 +589,41 @@ void main() {
   );
 
   testWidgets(
-    'analysis consent displays approved text and sends the explicit reviewed version',
+    'a current grant generates a report without another consent prompt',
     (tester) async {
-      final controller = _GlobalPageController()..reviewed = true;
+      final controller = _GlobalPageController()
+        ..reviewed = true
+        ..granted = true
+        ..grantedVersion = 'reviewed-en-v2';
       await _pump(tester, HealthProfilePage(controller: controller));
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('health-analysis-consent-grant')),
-        240,
-      );
-      await tester.tap(find.byKey(const Key('health-analysis-consent-grant')));
+      final generate = find.byKey(const Key('health-report-generate'));
+      await tester.scrollUntilVisible(generate, 240);
+      await tester.tap(generate);
       await tester.pumpAndSettle();
-      expect(
-        find.text('Approved analysis information for this account.'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('doNotShowThis'), findsNothing);
-      expect(
-        tester
-            .widget<FilledButton>(
-              find.byKey(const Key('health-analysis-consent-confirm')),
-            )
-            .onPressed,
-        isNull,
-      );
-      await tester.tap(
-        find.byKey(const Key('health-analysis-consent-checkbox')),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('health-analysis-consent-confirm')),
-      );
-      await tester.pumpAndSettle();
-      expect(controller.grantCalls, 1);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(controller.grantCalls, 0);
       expect(controller.grantedVersion, 'reviewed-en-v2');
-      expect(controller.createCalls, 0);
+      expect(controller.createCalls, 1);
     },
   );
 
-  testWidgets('changed legal document version never grants analysis consent', (
-    tester,
-  ) async {
-    final controller = _GlobalPageController()
-      ..reviewed = true
-      ..mismatch = true;
-    await _pump(tester, HealthProfilePage(controller: controller));
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('health-analysis-consent-grant')),
-      240,
-    );
-    await tester.tap(find.byKey(const Key('health-analysis-consent-grant')));
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const Key('health-analysis-consent-confirm')),
-      findsNothing,
-    );
-    expect(controller.grantCalls, 0);
-    expect(controller.createCalls, 0);
-  });
+  testWidgets(
+    'existing accounts cannot grant or generate from an outdated notice',
+    (tester) async {
+      final controller = _GlobalPageController()
+        ..reviewed = true
+        ..granted = true
+        ..grantedVersion = 'outdated-v1';
+      await _pump(tester, HealthProfilePage(controller: controller));
+      final generate = find.byKey(const Key('health-report-generate'));
+      await tester.scrollUntilVisible(generate, 240);
+      expect(tester.widget<FilledButton>(generate).onPressed, isNull);
+      expect(
+        find.byKey(const Key('health-analysis-consent-grant')),
+        findsNothing,
+      );
+      expect(controller.grantCalls, 0);
+      expect(controller.createCalls, 0);
+    },
+  );
 }

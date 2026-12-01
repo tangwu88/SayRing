@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:html/parser.dart' as html;
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
@@ -453,79 +452,39 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
     if (_active) await _load();
   });
 
-  Future<void> _showConsent() => _run(() async {
-    final reply = await _controller.cardiovascularRequest('GET', 'consent');
-    if (!mounted || !_active) return;
-    final granted = reply['granted'] == true;
-    final info = ringMap(reply['document']);
-    final version = info['version'];
-    if (version is! String || info['path'] is! String) {
-      _toast(
-        ringText(
-          context,
-          '暂时读不到已发布的分析说明',
-          'The published AI notice is unavailable.',
-        ),
-      );
-      return;
-    }
-    final doc = await _controller.globalLegalDocument(info['path'] as String);
-    if (!mounted || !_active) return;
-    if (doc['version'] != version || doc['locale'] != info['locale']) {
-      throw const FormatException('Changed AI notice');
-    }
-    final parsed = html.parse(
-      '${doc['contentHtml'] ?? ''}'.replaceAll(
-        RegExp(r'</p>|<br\s*/?>', caseSensitive: false),
-        '\n\n',
-      ),
-    );
-    for (final element in parsed.querySelectorAll(
-      'script,style,noscript,template',
-    )) {
-      element.remove();
-    }
-    final notice = parsed.body?.text.trim() ?? '';
-    if (notice.isEmpty) throw const FormatException('Empty AI notice');
-    final grant = await showDialog<bool>(
+  Future<void> _withdrawAnalysisConsent() => _run(() async {
+    final current = await _controller.cardiovascularRequest('GET', 'consent');
+    if (!mounted || !_active || current['granted'] != true) return;
+    final withdraw = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
         title: Text(
-          ringText(dialog, '健康 AI 分析授权', 'Health AI analysis permission'),
+          ringText(dialog, '撤回健康 AI 分析授权？', 'Withdraw health AI permission?'),
         ),
-        scrollable: true,
         content: Text(
-          '${ringText(dialog, '生成分析时，千问会处理去标识化的健康趋势和评估资料。', 'When you generate a report, Qwen processes de-identified health trends and assessment information.')}\n\n$notice',
+          ringText(
+            dialog,
+            '撤回后，你仍然可以查看测量记录和心血管风险评估。',
+            'Your measurements and cardiovascular risk assessment remain available.',
+          ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: Text(
-              granted
-                  ? ringText(dialog, '关闭', 'Close')
-                  : ringText(dialog, '稍后', 'Later'),
-            ),
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(ringText(dialog, '取消', 'Cancel')),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, !granted),
-            child: Text(
-              granted
-                  ? ringText(dialog, '撤回分析授权', 'Withdraw permission')
-                  : ringText(dialog, '同意用于分析', 'Allow analysis'),
-            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(ringText(dialog, '撤回', 'Withdraw')),
           ),
         ],
       ),
     );
-    if (!_active || grant == null) return;
+    if (!_active || withdraw != true) return;
     await _controller.cardiovascularRequest(
       'POST',
       'consent',
-      data: {
-        'granted': grant,
-        if (grant) 'version': version,
-        if (grant) 'locale': info['locale'],
-      },
+      data: {'granted': false},
     );
     if (_active) await _load();
   });
@@ -648,7 +607,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
               },
               onRefresh: _load,
               onGenerate: () => _generate(view),
-              onConsent: _showConsent,
+              onWithdraw: _withdrawAnalysisConsent,
             ),
             if (_controller.ringSharingEnabled && view.share.isNotEmpty) ...[
               const SizedBox(height: 14),

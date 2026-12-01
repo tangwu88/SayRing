@@ -4,7 +4,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:html/parser.dart' as html;
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -130,94 +129,35 @@ class _HealthProfilePageState extends State<HealthProfilePage>
                     profile?.analysisConsentAvailableVersion));
   }
 
-  Future<bool> _ensureGlobalAnalysisConsent() async {
-    if (!widget.controller.isGlobalEdition) return true;
-    if (!_reviewedAnalysisAvailable) {
-      _showMessage(context.l10n.analysisConsentUnavailable);
-      return false;
-    }
-    return _hasCurrentAnalysisConsent || await _requestAnalysisConsent();
+  bool get _canGenerateAnalysis =>
+      !widget.controller.isGlobalEdition || _hasCurrentAnalysisConsent;
+
+  bool _ensureAnalysisAllowed() {
+    if (_canGenerateAnalysis) return true;
+    _showMessage(context.l10n.analysisConsentUnavailable);
+    return false;
   }
 
   Future<bool> _showAnalysisConsent() async {
-    final global = widget.controller.isGlobalEdition;
-    final profile = _dashboard?.profile;
-    final reviewedVersion = profile?.analysisConsentAvailableVersion;
-    String? reviewedText;
-    String? reviewedTitle;
-    if (global) {
-      if (!_reviewedAnalysisAvailable) {
-        _showMessage(context.l10n.analysisConsentUnavailable);
-        return false;
-      }
-      setState(() => _working = true);
-      try {
-        final metadata = profile!.analysisConsentDocument!;
-        final document = await widget.controller.globalLegalDocument(
-          '${metadata['path']}',
-        );
-        if (document['version'] != reviewedVersion) {
-          throw const FormatException('Reviewed analysis document changed');
-        }
-        if (metadata['locale'] != null &&
-            document['locale'] != metadata['locale']) {
-          throw const FormatException(
-            'Reviewed analysis document locale changed',
-          );
-        }
-        final parsed = html.parse(
-          '${document['contentHtml'] ?? ''}'.replaceAll(
-            RegExp(r'</p>|<br\s*/?>', caseSensitive: false),
-            '\n\n',
-          ),
-        );
-        for (final element in parsed.querySelectorAll(
-          'script,style,noscript,template',
-        )) {
-          element.remove();
-        }
-        reviewedText = parsed.documentElement?.text.trim();
-        if (reviewedText == null || reviewedText.isEmpty) {
-          throw const FormatException('Empty reviewed analysis document');
-        }
-        reviewedTitle = '${document['title'] ?? ''}'.trim();
-      } catch (error, stack) {
-        debugPrint(
-          'Health analysis document could not be loaded: $error\n$stack',
-        );
-        if (mounted) _showMessage(context.l10n.analysisConsentUnavailable);
-        return false;
-      } finally {
-        if (mounted) setState(() => _working = false);
-      }
-      if (!mounted) return false;
-    }
+    if (widget.controller.isGlobalEdition) return false;
     var accepted = false;
     final confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
-          title: Text(
-            reviewedTitle?.isNotEmpty == true
-                ? reviewedTitle!
-                : context.l10n.analysisConsent,
-          ),
+          title: Text(context.l10n.analysisConsent),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (global)
-                  SelectableText(reviewedText!)
-                else ...[
-                  Text(uiCopy(context, "分析近 30 天的健康汇总，生成日常参考报告。")),
-                  const SizedBox(height: 12),
-                  Text(
-                    uiCopy(context, "分析服务会接收去除姓名、手机号及设备地址的汇总。可在本页撤回授权。"),
-                    style: TextStyle(fontSize: 13, color: SaydianColors.muted),
-                  ),
-                ],
+                Text(uiCopy(context, "分析近 30 天的健康汇总，生成日常参考报告。")),
+                const SizedBox(height: 12),
+                Text(
+                  uiCopy(context, "分析服务会接收去除姓名、手机号及设备地址的汇总。可在本页撤回授权。"),
+                  style: TextStyle(fontSize: 13, color: SaydianColors.muted),
+                ),
                 const SizedBox(height: 8),
                 CheckboxListTile(
                   key: const Key('health-analysis-consent-checkbox'),
@@ -249,10 +189,7 @@ class _HealthProfilePageState extends State<HealthProfilePage>
     );
     if (confirmed != true) return false;
     try {
-      await widget.controller.setHealthAnalysisConsent(
-        true,
-        version: global ? reviewedVersion : null,
-      );
+      await widget.controller.setHealthAnalysisConsent(true);
       if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.l10n.analysisConsentSaved)),
@@ -296,7 +233,7 @@ class _HealthProfilePageState extends State<HealthProfilePage>
   Future<void> _generateReport() async {
     final dashboard = _dashboard;
     if (dashboard == null || !dashboard.eligibility.eligible) return;
-    if (!await _ensureGlobalAnalysisConsent()) return;
+    if (!_ensureAnalysisAllowed()) return;
     if (!widget.controller.isGlobalEdition &&
         dashboard.eligibility.consentRequired &&
         !await _requestAnalysisConsent()) {
@@ -322,7 +259,7 @@ class _HealthProfilePageState extends State<HealthProfilePage>
   }
 
   Future<void> _retryReport(HealthReportSummary report) async {
-    if (!await _ensureGlobalAnalysisConsent()) return;
+    if (!_ensureAnalysisAllowed()) return;
     await _run(() async {
       final retried = await widget.controller.retryHealthReport(report.id);
       if (!mounted) return;
@@ -337,7 +274,7 @@ class _HealthProfilePageState extends State<HealthProfilePage>
 
   Future<void> _purchase(HealthReportSummary report) async {
     if (!widget.controller.healthReportPurchasesAvailable) return;
-    if (!await _ensureGlobalAnalysisConsent()) return;
+    if (!_ensureAnalysisAllowed()) return;
     final dashboard = _dashboard;
     if (dashboard == null || !dashboard.eligibility.eligible) {
       _showMessage(uiCopy(null, "当前数据还不足，暂不能购买报告"));
@@ -579,7 +516,7 @@ class _HealthProfilePageState extends State<HealthProfilePage>
                   _EligibilityCard(
                     eligibility: dashboard.eligibility,
                     working: _working,
-                    analysisAvailable: _reviewedAnalysisAvailable,
+                    analysisAvailable: _canGenerateAnalysis,
                     purchasesAvailable:
                         widget.controller.healthReportPurchasesAvailable,
                     onGenerate: _generateReport,
@@ -592,14 +529,17 @@ class _HealthProfilePageState extends State<HealthProfilePage>
                       onRefresh: _refreshPayment,
                     ),
                   ],
-                  const SizedBox(height: 12),
-                  _AnalysisConsentCard(
-                    granted: dashboard.profile.analysisConsentGranted,
-                    working: _working,
-                    analysisAvailable: _reviewedAnalysisAvailable,
-                    onGrant: _requestAnalysisConsent,
-                    onWithdraw: _withdrawAnalysisConsent,
-                  ),
+                  if (!widget.controller.isGlobalEdition ||
+                      dashboard.profile.analysisConsentGranted) ...[
+                    const SizedBox(height: 12),
+                    _AnalysisConsentCard(
+                      granted: dashboard.profile.analysisConsentGranted,
+                      working: _working,
+                      analysisAvailable: _reviewedAnalysisAvailable,
+                      onGrant: _requestAnalysisConsent,
+                      onWithdraw: _withdrawAnalysisConsent,
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   Row(
                     children: [
@@ -629,7 +569,7 @@ class _HealthProfilePageState extends State<HealthProfilePage>
                         report: report,
                         canPurchase:
                             dashboard.eligibility.eligible &&
-                            _reviewedAnalysisAvailable &&
+                            _canGenerateAnalysis &&
                             widget.controller.healthReportPurchasesAvailable,
                         purchasesAvailable:
                             widget.controller.healthReportPurchasesAvailable,

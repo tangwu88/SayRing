@@ -1876,6 +1876,7 @@ class _ConsentApi extends _NotificationApi implements GlobalAccountApi {
     bool ageConfirmed = false,
     String? nickname,
     String? consentVersion,
+    Map<String, String> analysisConsentVersions = const {},
   }) async {
     verificationCalls++;
     return _NotificationApi._session;
@@ -1899,6 +1900,7 @@ class _RegistrationRecoveryApi extends _ConsentApi
     bool ageConfirmed = false,
     String? nickname,
     String? consentVersion,
+    Map<String, String> analysisConsentVersions = const {},
   }) async {
     verificationCalls++;
     if (registrationError case final error?) throw error;

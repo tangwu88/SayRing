@@ -1516,6 +1516,7 @@ class AppController extends ChangeNotifier {
     bool ageConfirmed = false,
     String? consentVersion,
     GlobalAccountIdentity? registrationIdentity,
+    Map<String, String> analysisConsentVersions = const {},
   }) async {
     if (isBusy || _disposed) return false;
     if ((!resetPassword && !ageConfirmed) ||
@@ -1537,6 +1538,7 @@ class AppController extends ChangeNotifier {
             locale: locale,
             consentVersion: consentVersion,
             ageConfirmed: ageConfirmed,
+            analysisConsentVersions: analysisConsentVersions,
           );
         } on ApiException catch (error) {
           // A lost response can follow a committed account/code transaction.

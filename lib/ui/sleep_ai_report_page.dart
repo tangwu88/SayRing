@@ -2,7 +2,6 @@ import 'package:saydian_app/l10n/global_locale_controller.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:html/parser.dart' as html;
 
 import '../domain/health_report_models.dart';
 import '../domain/models.dart';
@@ -386,93 +385,6 @@ class _SleepAiReportPageState extends State<SleepAiReportPage>
     }
   }
 
-  Future<bool> _confirmUpload(Map<String, Object?> availability) async {
-    final consent = _map(availability['analysisConsent']);
-    final metadata = _map(consent['document']);
-    final version = '${consent['availableVersion'] ?? ''}';
-    if (version.isEmpty ||
-        metadata['version'] != version ||
-        '${metadata['path'] ?? ''}'.isEmpty) {
-      throw FormatException(uiCopy(context, "Say Ring 睡眠 AI 分析说明暂不可用"));
-    }
-    final document = await widget.controller.globalLegalDocument(
-      '${metadata['path']}',
-    );
-    if (!mounted || !_current) return false;
-    if (document['version'] != version ||
-        (metadata['locale'] != null &&
-            document['locale'] != metadata['locale'])) {
-      throw FormatException(uiCopy(context, "分析说明已更新，请重新打开页面"));
-    }
-    final parsed = html.parse(
-      '${document['contentHtml'] ?? ''}'.replaceAll(
-        RegExp(r'</p>|<br\s*/?>', caseSensitive: false),
-        '\n\n',
-      ),
-    );
-    for (final element in parsed.querySelectorAll(
-      'script,style,noscript,template',
-    )) {
-      element.remove();
-    }
-    final text = parsed.documentElement?.text.trim() ?? '';
-    if (text.isEmpty) throw FormatException(uiCopy(context, "分析说明内容为空，不能上传"));
-    var accepted = false;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(uiCopy(context, "生成睡眠报告？")),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  uiCopy(
-                    context,
-                    "第三方 AI 将分析当天的睡眠时长、阶段汇总、夜睡和小睡的起止时间及已有评分。不提供姓名、联系方式、设备地址或分段明细。",
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SelectableText(text),
-                const SizedBox(height: 12),
-                CheckboxListTile(
-                  key: const Key('sleep-ai-upload-consent'),
-                  contentPadding: EdgeInsets.zero,
-                  value: accepted,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(uiCopy(context, "我已阅读并同意上传本次睡眠汇总用于 AI 分析")),
-                  onChanged: (value) =>
-                      setDialogState(() => accepted = value == true),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(uiCopy(context, "取消")),
-            ),
-            FilledButton(
-              key: const Key('sleep-ai-confirm-upload'),
-              onPressed: accepted
-                  ? () => Navigator.pop(dialogContext, true)
-                  : null,
-              child: Text(uiCopy(context, "上传并分析")),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (confirmed != true || !_current) return false;
-    if (consent['granted'] != true || consent['version'] != version) {
-      await widget.controller.grantSleepAnalysisConsent(version);
-    }
-    return _current;
-  }
-
   Future<void> _generate() async {
     if (_working || !_current) return;
     setState(() {
@@ -488,7 +400,17 @@ class _SleepAiReportPageState extends State<SleepAiReportPage>
           '${availability['reason'] ?? uiCopy(null, "AI 分析服务暂不可用")}',
         );
       }
-      if (!await _confirmUpload(availability)) return;
+      final consent = _map(availability['analysisConsent']);
+      if (consent['granted'] != true ||
+          consent['availableVersion'] is! String ||
+          consent['version'] != consent['availableVersion']) {
+        setState(() {
+          _error = Localizations.localeOf(context).languageCode == 'zh'
+              ? '当前账号可继续查看睡眠记录，在线 AI 分析暂不可用。'
+              : 'Sleep records remain available. Online AI analysis is unavailable for this account.';
+        });
+        return;
+      }
       final report = _report?.status == HealthReportStatus.failed
           ? await widget.controller.retrySleepReport(_report!.id)
           : await widget.controller.createSleepReport(widget.record);

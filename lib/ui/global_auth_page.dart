@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:html/parser.dart' as html;
 
 import '../domain/global_account.dart';
 import '../l10n/generated/app_localizations.dart';
@@ -57,8 +58,10 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
   bool _accepted = false;
   bool _ageConfirmed = false;
   bool _obscured = true;
+  final _registrationAnalysis = <String>{};
 
   AppLocalizations get l => AppLocalizations.of(context)!;
+  bool get _chinese => Localizations.localeOf(context).languageCode == 'zh';
   bool get _accountSetupMode => _mode != _AuthMode.signIn;
   bool get _consentReady =>
       !_loading && (_capabilities?.consentVersion?.trim().isNotEmpty ?? false);
@@ -95,6 +98,7 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
       _capabilities = null;
       _accepted = false;
       _ageConfirmed = false;
+      _registrationAnalysis.clear();
     });
     try {
       final value = await widget.controller.globalAuthCapabilities();
@@ -120,6 +124,7 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
     _challenge = null;
     _code.clear();
     _error = null;
+    _registrationAnalysis.clear();
     // A contact edit never bypasses the previous resend cooldown.
   }
 
@@ -145,6 +150,10 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
     'rate' => l.tooManyAttempts,
     'login' => l.loginFailed,
     'account' => l.accountAlreadyExists,
+    'analysisNoticeUpdated' =>
+      _chinese
+          ? '健康 AI 说明已更新，请查看后重新选择。'
+          : 'The health AI notices have changed. Review them and make your selections again.',
     'passwordLength' => l.passwordRequirement,
     'accountCreated' =>
       Localizations.localeOf(context).languageCode == 'zh'
@@ -164,6 +173,9 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
   String _errorFrom(Object error) {
     if (error is FormatException) return error.message;
     if (error is ApiException) {
+      if (error.code == 'analysis_consent_outdated') {
+        return 'analysisNoticeUpdated';
+      }
       if (error.code == 'ACCOUNT_CREATED_SIGN_IN_REQUIRED') {
         return 'accountCreated';
       }
@@ -287,9 +299,23 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
               consentVersion: _capabilities?.consentVersion,
               ageConfirmed: _ageConfirmed,
               registrationIdentity: _mode == _AuthMode.signUp ? identity : null,
+              analysisConsentVersions: {
+                if (_mode == _AuthMode.signUp)
+                  for (final scope in _registrationAnalysis)
+                    if (_capabilities?.registrationAnalysis[scope]
+                        case final notice?)
+                      scope: notice.version,
+              },
             );
       if (mounted && !success) {
         final failure = widget.controller.lastApiError;
+        if (failure?.code == 'analysis_consent_outdated') {
+          await _loadCapabilities();
+          if (mounted && _capabilities != null) {
+            setState(() => _error = 'analysisNoticeUpdated');
+          }
+          return;
+        }
         if (_mode == _AuthMode.signUp &&
             (failure?.code == 'ACCOUNT_CREATED_SIGN_IN_REQUIRED' ||
                 failure?.code == 'REGISTRATION_CONFIRMATION_REQUIRED')) {
@@ -331,6 +357,62 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
     // The published version may change while reading; refresh it and require
     // an explicit agreement again rather than retaining a stale consent tick.
     if (mounted) await _loadCapabilities();
+  }
+
+  String _analysisLabel(String scope) => switch (scope) {
+    'health' =>
+      _chinese ? '心血管及健康报告 AI' : 'Cardiovascular and health report AI',
+    'sleep' => _chinese ? '睡眠 AI' : 'Sleep AI',
+    _ => _chinese ? '周期 AI' : 'Cycle AI',
+  };
+
+  Future<void> _openAnalysisNotice(
+    String scope,
+    RegistrationAnalysisNotice notice,
+  ) async {
+    try {
+      final result = await widget.controller.globalLegalDocument(notice.path);
+      if (!mounted || _capabilities?.registrationAnalysis[scope] != notice) {
+        return;
+      }
+      if (result['version'] != notice.version ||
+          result['locale'] != notice.locale) {
+        await _loadCapabilities();
+        if (mounted && _capabilities != null) {
+          setState(() => _error = 'analysisNoticeUpdated');
+        }
+        return;
+      }
+      final body = html.parse(
+        '${result['contentHtml'] ?? ''}'.replaceAll(
+          RegExp(r'</p>|<br\s*/?>', caseSensitive: false),
+          '\n\n',
+        ),
+      );
+      for (final element in body.querySelectorAll(
+        'script,style,noscript,template',
+      )) {
+        element.remove();
+      }
+      final text = body.body?.text.trim() ?? '';
+      if (text.isEmpty) throw const ApiException('AI notice unavailable');
+      await showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: Text(_analysisLabel(scope)),
+          content: SelectableText(text),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(l.close),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (mounted) setState(() => _error = _errorFrom(error));
+    }
   }
 
   @override
@@ -640,6 +722,63 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                           ),
                         ],
                       ),
+                      if (_mode == _AuthMode.signUp &&
+                          (_capabilities?.registrationAnalysis.isNotEmpty ??
+                              false)) ...[
+                        Text(
+                          _chinese
+                              ? '健康 AI 分析（可选）'
+                              : 'Health AI analysis (optional)',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        Text(
+                          _chinese
+                              ? '所选项目会在你主动生成报告时将相关健康摘要交给说明中列明的 AI 服务。'
+                              : 'When you request a report, the selected features send relevant health summaries to the AI service named in the notice.',
+                        ),
+                        for (final entry
+                            in _capabilities!.registrationAnalysis.entries)
+                          Row(
+                            children: [
+                              Expanded(
+                                child: CheckboxListTile(
+                                  key: ValueKey(
+                                    'registration-analysis-${entry.key}',
+                                  ),
+                                  contentPadding: EdgeInsets.zero,
+                                  controlAffinity:
+                                      ListTileControlAffinity.leading,
+                                  value: _registrationAnalysis.contains(
+                                    entry.key,
+                                  ),
+                                  onChanged: _busy
+                                      ? null
+                                      : (value) => setState(() {
+                                          if (value == true) {
+                                            _registrationAnalysis.add(
+                                              entry.key,
+                                            );
+                                          } else {
+                                            _registrationAnalysis.remove(
+                                              entry.key,
+                                            );
+                                          }
+                                        }),
+                                  title: Text(_analysisLabel(entry.key)),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _openAnalysisNotice(
+                                        entry.key,
+                                        entry.value,
+                                      ),
+                                child: Text(_chinese ? '说明' : 'Notice'),
+                              ),
+                            ],
+                          ),
+                      ],
                       if (_error != null &&
                           _error != 'consent' &&
                           _error != 'age')

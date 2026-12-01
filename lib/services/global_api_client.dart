@@ -33,6 +33,7 @@ abstract interface class GlobalAccountApi {
     bool ageConfirmed = false,
     String? nickname,
     String? consentVersion,
+    Map<String, String> analysisConsentVersions = const {},
   });
 }
 
@@ -2386,6 +2387,7 @@ class GlobalSaydianApiClient extends SaydianApiClient
           'say_ring_privacy_policy',
           'health_ai_analysis',
           'say_ring_sleep_analysis',
+          'say_ring_cycle_ai_analysis',
         }.contains(parsed.pathSegments.lastOrNull) ||
         parsed.queryParametersAll['version']?.length != 1 ||
         parsed.queryParameters['version']?.trim().isNotEmpty != true ||
@@ -2514,6 +2516,7 @@ class GlobalSaydianApiClient extends SaydianApiClient
     bool ageConfirmed = false,
     String? nickname,
     String? consentVersion,
+    Map<String, String> analysisConsentVersions = const {},
   }) => _globalAuthenticate(
     resetPassword ? 'auth/reset-password' : 'auth/register-with-code',
     {
@@ -2525,6 +2528,8 @@ class GlobalSaydianApiClient extends SaydianApiClient
       if (!resetPassword) ...{
         'consentVersion': consentVersion ?? '',
         'ageConfirmed': ageConfirmed,
+        if (analysisConsentVersions.isNotEmpty)
+          'analysisConsentVersions': analysisConsentVersions,
         if (nickname?.trim().isNotEmpty == true) 'nickname': nickname!.trim(),
       },
     },

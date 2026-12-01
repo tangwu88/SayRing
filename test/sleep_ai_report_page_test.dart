@@ -55,7 +55,7 @@ class _Controller extends Fake implements AppController {
   Completer<HealthReportSummary?>? pending;
   bool fail = false;
   bool failFull = false;
-  bool staleDocument = false;
+  String? grantedVersion;
   String? unavailableReason;
   int uploads = 0, grants = 0, withdrawals = 0, retries = 0;
   int reads = 0;
@@ -108,7 +108,8 @@ class _Controller extends Fake implements AppController {
     'available': unavailableReason == null,
     'reason': unavailableReason,
     'analysisConsent': {
-      'granted': false,
+      'granted': grantedVersion != null,
+      'version': grantedVersion,
       'availableVersion': 'fixture-v1',
       'document': {
         'version': 'fixture-v1',
@@ -116,12 +117,6 @@ class _Controller extends Fake implements AppController {
         'locale': 'zh-Hans',
       },
     },
-  };
-  @override
-  Future<Map<String, Object?>> globalLegalDocument(String path) async => {
-    'version': staleDocument ? 'old' : 'fixture-v1',
-    'locale': 'zh-Hans',
-    'contentHtml': '<p>合成授权说明。第三方处理睡眠汇总。</p>',
   };
   @override
   Future<void> grantSleepAnalysisConsent(String version) async {
@@ -483,42 +478,32 @@ void main() {
     expect(find.byKey(const Key('sleep-ai-upload-consent')), findsNothing);
   });
   testWidgets(
-    'reading never automatically uploads; cancel and unchecked consent block upload',
+    'an existing account without authorization keeps its history without a grant or upload',
     (tester) async {
       final c = _Controller();
       await _pump(tester, c);
       expect(c.uploads, 0);
       await tester.tap(find.byKey(const Key('sleep-ai-generate')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(
-        tester
-            .widget<FilledButton>(
-              find.byKey(const Key('sleep-ai-confirm-upload')),
-            )
-            .onPressed,
-        isNull,
-      );
-      expect(c.grants, 0);
-      await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Online AI analysis is unavailable'),
+        findsOneWidget,
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(c.grants, 0);
       expect(c.uploads, 0);
     },
   );
 
   testWidgets(
-    'explicit reviewed consent generates an AI report, not a device score',
+    'a recorded current grant generates an AI report with one action',
     (tester) async {
-      final c = _Controller();
+      final c = _Controller()..grantedVersion = 'fixture-v1';
       await _pump(tester, c);
       await tester.tap(find.byKey(const Key('sleep-ai-generate')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(find.byKey(const Key('sleep-ai-upload-consent')));
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('sleep-ai-confirm-upload')));
       await tester.pumpAndSettle();
-      expect(c.grants, 1);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(c.grants, 0);
       expect(c.uploads, 1);
       expect(find.text('78 / 100'), findsOneWidget);
       expect(find.text('本次合成睡眠分析'), findsOneWidget);
@@ -527,18 +512,21 @@ void main() {
     },
   );
 
-  testWidgets(
-    'outdated analysis notice blocks upload and reports exact cause',
-    (tester) async {
-      final c = _Controller()..staleDocument = true;
-      await _pump(tester, c);
-      await tester.tap(find.byKey(const Key('sleep-ai-generate')));
-      await tester.pumpAndSettle();
-      expect(find.text('分析说明已更新，请重新打开页面'), findsOneWidget);
-      expect(c.grants, 0);
-      expect(c.uploads, 0);
-    },
-  );
+  testWidgets('a grant for an outdated analysis notice blocks upload', (
+    tester,
+  ) async {
+    final c = _Controller()..grantedVersion = 'fixture-old';
+    await _pump(tester, c);
+    await tester.tap(find.byKey(const Key('sleep-ai-generate')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Online AI analysis is unavailable'),
+      findsOneWidget,
+    );
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(c.grants, 0);
+    expect(c.uploads, 0);
+  });
 
   testWidgets('no cached score on read failure and retry remains explicit', (
     tester,

@@ -518,13 +518,13 @@ class _CardioAiPanel extends StatelessWidget {
     required this.onDay,
     required this.onRefresh,
     required this.onGenerate,
-    required this.onConsent,
+    required this.onWithdraw,
   });
   final CardioView view;
   final int days;
   final bool busy, pollPaused;
   final ValueChanged<int> onDay;
-  final VoidCallback onRefresh, onGenerate, onConsent;
+  final VoidCallback onRefresh, onGenerate, onWithdraw;
 
   @override
   Widget build(BuildContext context) {
@@ -543,8 +543,8 @@ class _CardioAiPanel extends StatelessWidget {
       if (blocks.contains('consent'))
         ringText(
           context,
-          '请在 App 内同意当前健康 AI 分析说明。',
-          'Review and accept the current health AI notice in the app.',
+          '当前账号可查看风险评估和测量趋势，在线 AI 分析暂不可用。',
+          'Your risk assessment and trends remain available. Online AI analysis is unavailable for this account.',
         ),
       if (blocks.contains('credits'))
         ringText(
@@ -669,13 +669,6 @@ class _CardioAiPanel extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(status),
               ),
-            if (blocks.contains('consent') &&
-                !blocks.contains('service') &&
-                !blocks.contains('data'))
-              OutlinedButton(
-                onPressed: busy ? null : onConsent,
-                child: Text(ringText(context, '阅读分析说明', 'Review AI notice')),
-              ),
           ],
         ],
         ExpansionTile(
@@ -730,12 +723,12 @@ class _CardioAiPanel extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
-            if (report?.ready == true ||
-                !blocks.contains('consent') && !blocks.contains('service'))
+            if (!blocks.contains('consent') &&
+                (!blocks.contains('service') || report?.ready == true))
               TextButton(
-                onPressed: busy ? null : onConsent,
+                onPressed: busy ? null : onWithdraw,
                 child: Text(
-                  ringText(context, '管理分析授权', 'Manage analysis permission'),
+                  ringText(context, '撤回分析授权', 'Withdraw analysis permission'),
                 ),
               ),
           ],

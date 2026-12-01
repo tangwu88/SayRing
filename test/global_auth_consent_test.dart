@@ -74,6 +74,7 @@ class _AuthController extends Fake implements AppController {
     bool ageConfirmed = false,
     String? consentVersion,
     GlobalAccountIdentity? registrationIdentity,
+    Map<String, String> analysisConsentVersions = const {},
   }) async {
     expect(resetPassword, isTrue);
     resetCalls++;

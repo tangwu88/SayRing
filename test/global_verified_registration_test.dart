@@ -11,6 +11,7 @@ class RegistrationController extends Fake implements AppController {
   int registrations = 0;
   String? failureCode;
   int passwordLogins = 0;
+  Map<String, String>? submittedAnalysis;
   @override
   ApiException? get lastApiError => failureCode == null
       ? null
@@ -40,6 +41,18 @@ class RegistrationController extends Fake implements AppController {
         smsCountries: {'CN'},
         supportedLocales: ['en'],
         consentVersion: 'reviewed-test-v1',
+        registrationAnalysis: {
+          'health': (
+            version: 'health-v2',
+            locale: 'en',
+            path: '/api/saydian-app/v2/content/legal/health_ai_analysis',
+          ),
+          'sleep': (
+            version: 'sleep-v4',
+            locale: 'en',
+            path: '/api/saydian-app/v2/content/legal/say_ring_sleep_analysis',
+          ),
+        },
       );
   @override
   Future<VerificationChallenge> requestGlobalVerification({
@@ -68,6 +81,7 @@ class RegistrationController extends Fake implements AppController {
     bool ageConfirmed = false,
     String? consentVersion,
     GlobalAccountIdentity? registrationIdentity,
+    Map<String, String> analysisConsentVersions = const {},
   }) async {
     expect(challenge.id, 'registration-challenge');
     expect(code, '123456');
@@ -77,6 +91,7 @@ class RegistrationController extends Fake implements AppController {
     expect(privacyConsentGranted, isTrue);
     expect(consentVersion, 'reviewed-test-v1');
     expect(registrationIdentity?.identifier, requested?.identifier);
+    submittedAnalysis = Map.of(analysisConsentVersions);
     registrations++;
     return failureCode == null;
   }
@@ -152,12 +167,16 @@ void main() {
                 .value,
             isTrue,
           );
+          final health = find.byKey(const Key('registration-analysis-health'));
+          final sleep = find.byKey(const Key('registration-analysis-sleep'));
+          expect(tester.widget<CheckboxListTile>(health).value, isFalse);
+          expect(tester.widget<CheckboxListTile>(sleep).value, isFalse);
+          final acceptHealth =
+              channel == AccountChannel.email && failure == null;
+          if (acceptHealth) await tapKey('registration-analysis-health');
           await tapKey('auth-submit');
           expect(controller.registrations, 0);
-          final send = find.widgetWithText(TextButton, 'Send code');
-          await tester.ensureVisible(send);
-          await tester.tap(send);
-          await tester.pumpAndSettle();
+          await tapKey('auth-send-code');
           expect(controller.requested?.channel, channel);
           expect(
             controller.requested?.identifier,
@@ -168,7 +187,13 @@ void main() {
           await tester.enterText(find.byKey(const Key('auth-code')), '123456');
           await tapKey('auth-submit');
           expect(controller.registrations, 1);
+          expect(
+            controller.submittedAnalysis,
+            acceptHealth ? {'health': 'health-v2'} : isEmpty,
+          );
           if (failure != null) {
+            expect(health, findsNothing);
+            expect(sleep, findsNothing);
             expect(find.byKey(const Key('auth-code')), findsNothing);
             expect(
               find.byKey(const Key('auth-confirm-password')),

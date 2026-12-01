@@ -10,7 +10,6 @@ import '../domain/cycle_tracking.dart';
 import '../services/app_controller.dart';
 import '../services/cycle_tracking_service.dart';
 import 'global_code_login_page.dart';
-import 'package:html/parser.dart' as html;
 
 const _cyclePurple = cyclePlum;
 
@@ -559,15 +558,12 @@ class _CycleTrackingPageState extends State<CycleTrackingPage>
           ),
           if (!day.historical &&
               !day.future &&
-              c.availability?['available'] == true)
+              c.availability?['available'] == true &&
+              c.availability?['granted'] == true)
             TextButton.icon(
               onPressed: _working ? null : _ai,
               icon: const Icon(Icons.auto_awesome),
-              label: Text(
-                c.availability?['granted'] == true
-                    ? uiCopy(context, "更新解读")
-                    : uiCopy(context, "查看周期解读"),
-              ),
+              label: Text(uiCopy(context, "更新解读")),
             ),
         ],
       ),
@@ -1125,64 +1121,7 @@ class _CycleTrackingPageState extends State<CycleTrackingPage>
   }
 
   Future<void> _ai() async {
-    if (c.availability?['granted'] != true) {
-      final doc = c.availability?['document'];
-      if (doc is! Map) return;
-      final expectedOwner = c.owner;
-      String noticeText;
-      try {
-        final actual = await widget.controller.globalLegalDocument(
-          doc['path'] as String,
-        );
-        if (c.owner != expectedOwner ||
-            actual['version'] != c.availability?['version']) {
-          return;
-        }
-        final parsed = html.parse('${actual['contentHtml'] ?? ''}');
-        for (final node in parsed.querySelectorAll(
-          'script,style,noscript,template',
-        )) {
-          node.remove();
-        }
-        noticeText = parsed.documentElement?.text.trim() ?? '';
-        if (noticeText.isEmpty) return;
-      } catch (_) {
-        return;
-      }
-      if (!mounted) return;
-      final agreed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(uiCopy(context, "周期AI分析")),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  uiCopy(
-                    context,
-                    "仅向说明中列明的服务商发送必要的匿名化周期摘要，用于选择简短建议；不发送身份、设备编号或原始健康数据。可随时撤回。",
-                  ),
-                ),
-                Text(noticeText),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(uiCopy(context, "暂不开启")),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(uiCopy(context, "同意并分析")),
-            ),
-          ],
-        ),
-      );
-      if (agreed != true) return;
-      await _run(() => c.consentAi(true, c.availability!['version'] as String));
-    }
+    if (c.availability?['granted'] != true) return;
     await _run(c.explain);
   }
 }
