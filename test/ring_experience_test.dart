@@ -56,6 +56,9 @@ class _SharedCardioApi extends _ConnectedRingApi {
       sent = data;
       return {'id': 'cardio-share'};
     }
+    if (method == 'GET' && path == 'cardiovascular/consent') {
+      return {'granted': true};
+    }
     if (path != 'cardiovascular/risk-age') {
       return super.requestRing(
         expected,
@@ -68,6 +71,13 @@ class _SharedCardioApi extends _ConnectedRingApi {
     periods.add(query?['days']);
     final day = query?['days'] == '30' ? '2026-11-26' : '2026-11-27';
     final digest = 'cardio-fixture-$day';
+    final pressure = {
+      'key': 'fixture-cuff',
+      'observedAt': '${day}T09:00:00Z',
+      'source': 'cuff_reference',
+      'systolic': 120,
+      'diastolic': 80,
+    };
     final risk = {
       'status': 'READY',
       'evaluatedOn': day,
@@ -75,11 +85,12 @@ class _SharedCardioApi extends _ConnectedRingApi {
       'riskAge': {'kind': 'estimate', 'years': 46.8},
       'risk10yPercent': .5,
       'issues': [],
+      'pressure': pressure,
     };
     return {
       'risk': risk,
       'inputDigest': digest,
-      'pressureOptions': [],
+      'pressureOptions': [pressure],
       'trends': {
         'period': {
           'dates': ['2026-11-25', day],
@@ -1291,20 +1302,73 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('cardio-heart-age')), findsOneWidget);
+        expect(find.byKey(const Key('cardio-age-ruler')), findsOneWidget);
         final risk = find.byKey(const Key('cardio-risk-percent'));
         await tester.scrollUntilVisible(risk.hitTestable(), 160);
         expect(tester.widget<Text>(risk).data, '0.50%');
+        final source = find.byKey(const Key('cardio-model-source'));
+        await tester.scrollUntilVisible(source.hitTestable(), 160);
+        expect(
+          find.descendant(
+            of: source,
+            matching: find.text(
+              language == 'zh'
+                  ? '根据美国 Framingham 模型计算'
+                  : 'Based on the U.S. Framingham model',
+            ),
+          ),
+          findsOneWidget,
+        );
+        final inputs = find.byKey(const Key('cardio-assessment-inputs'));
+        await tester.scrollUntilVisible(inputs.hitTestable(), 160);
+        await tester.tap(inputs);
+        await tester.pumpAndSettle();
+        expect(find.text('120 / 80 mmHg'), findsOneWidget);
+        expect(
+          find.text(language == 'zh' ? '编辑基本资料' : 'Edit profile'),
+          findsOneWidget,
+        );
+        await tester.tap(inputs);
+        await tester.pumpAndSettle();
         final days = find.byKey(const ValueKey('cardio-days-30'));
         await tester.scrollUntilVisible(days.hitTestable(), 185);
         await tester.tap(days);
         await tester.pumpAndSettle();
         expect(api.periods, ['7', '30']);
+        final chart = find.byKey(const ValueKey('cardio-trend-heart_rate'));
+        await tester.scrollUntilVisible(chart.hitTestable(), 155);
+        expect(
+          find.descendant(of: chart, matching: find.text('70 bpm')),
+          findsOneWidget,
+        );
         final summary = find.text(
           language == 'zh'
               ? '心率记录可供回看。'
               : 'Your heart rate records are ready to review.',
         );
         await tester.scrollUntilVisible(summary.hitTestable(), 165);
+        final analysisOptions = find.byTooltip(
+          language == 'zh' ? '分析选项' : 'Analysis options',
+        );
+        await tester.ensureVisible(analysisOptions);
+        await tester.pumpAndSettle();
+        await tester.tap(analysisOptions);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.text(
+            language == 'zh' ? '撤回分析授权' : 'Withdraw analysis permission',
+          ),
+        );
+        await tester.pumpAndSettle();
+        final consent = find.byType(AlertDialog);
+        expect(consent, findsOneWidget);
+        await tester.tap(
+          find.descendant(
+            of: consent,
+            matching: find.text(language == 'zh' ? '取消' : 'Cancel'),
+          ),
+        );
+        await tester.pumpAndSettle();
         final share = find.byKey(const Key('cardio-share-report'));
         await tester.scrollUntilVisible(share.hitTestable(), 180);
         await tester.tap(share);

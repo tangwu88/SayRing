@@ -592,12 +592,11 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
               onReference: _editReference,
               onPressure: _pickPressure,
             ),
-            const SizedBox(height: 14),
-            _CardioAiPanel(
+            const SizedBox(height: 12),
+            _CardioTrendsPanel(
               view: view,
               days: _days,
               busy: tapLocked,
-              pollPaused: _pollPaused,
               onDay: (days) {
                 setState(() {
                   _days = days;
@@ -605,12 +604,18 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
                 });
                 unawaited(_load());
               },
+            ),
+            const SizedBox(height: 12),
+            _CardioAiPanel(
+              view: view,
+              busy: tapLocked,
+              pollPaused: _pollPaused,
               onRefresh: _load,
               onGenerate: () => _generate(view),
               onWithdraw: _withdrawAnalysisConsent,
             ),
             if (_controller.ringSharingEnabled && view.share.isNotEmpty) ...[
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
               _CardioSharePanel(
                 view: view,
                 busy: tapLocked,
@@ -620,10 +625,8 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
               ),
             ],
           ] else if (_loading) ...[
-            const LinearProgressIndicator(),
-            const SizedBox(height: 12),
-            Text(
-              ringText(
+            LinearProgressIndicator(
+              semanticsLabel: ringText(
                 context,
                 '正在读取心血管健康报告',
                 'Loading your cardiovascular report',
@@ -651,14 +654,6 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
                           'Sign in to view your cardiovascular report',
                         ),
                   style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 9),
-                Text(
-                  ringText(
-                    context,
-                    '可以继续查看本机的血压、心率、睡眠和步数记录。',
-                    'You can still view blood pressure, heart rate, sleep and step records saved on this phone.',
-                  ),
                 ),
                 const SizedBox(height: 12),
                 if (_profileIncomplete)

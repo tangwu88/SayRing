@@ -312,8 +312,8 @@ Future<PressureSample?> _showCardioReference(
         Text(
           ringText(
             context,
-            '选择静息时用上臂血压计实测的读数。保存后在健康大屏也可查看。',
-            'Use a reading taken at rest with an upper-arm cuff. Saving also makes it available in your member dashboard.',
+            '保存后同步到健康大屏。',
+            'Saved readings sync to your member dashboard.',
           ),
         ),
         if (existing == null) ...[

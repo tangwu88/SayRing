@@ -25,6 +25,30 @@ class _CardioPanel extends StatelessWidget {
   );
 }
 
+class _CardioHeading extends StatelessWidget {
+  const _CardioHeading(this.icon, this.title, {this.color});
+
+  final IconData icon;
+  final String title;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Icon(icon, size: 21, color: color ?? SaydianColors.techBlue),
+      const SizedBox(width: 9),
+      Expanded(
+        child: Text(
+          title,
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(color: color),
+        ),
+      ),
+    ],
+  );
+}
+
 class _CardioRiskPanel extends StatelessWidget {
   const _CardioRiskPanel({
     required this.view,
@@ -35,6 +59,7 @@ class _CardioRiskPanel extends StatelessWidget {
     required this.onReference,
     required this.onPressure,
   });
+
   final CardioView view;
   final bool busy, automaticPressure;
   final VoidCallback onBasics, onQuestions, onReference, onPressure;
@@ -42,7 +67,104 @@ class _CardioRiskPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final risk = view.risk;
-    final text = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (risk.ready) ...[
+          _CardioPanel(
+            tinted: true,
+            children: [
+              _CardioHeading(
+                Icons.monitor_heart_outlined,
+                ringText(context, '估算心血管年龄', 'Estimated heart age'),
+                color: _cardioInk,
+              ),
+              const SizedBox(height: 5),
+              Text(
+                _cardioAge(context, risk.age!),
+                key: const Key('cardio-heart-age'),
+                style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                  color: _cardioInk,
+                  fontSize: 46,
+                  fontWeight: FontWeight.w800,
+                  height: 1.1,
+                ),
+              ),
+              if (risk.actualAge != null) _CardioAgeRuler(risk: risk),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _CardioRiskProbability(value: risk.riskPercent!),
+        ] else
+          _pendingAssessment(context, risk),
+        ExpansionTile(
+          key: const Key('cardio-assessment-inputs'),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+          childrenPadding: const EdgeInsets.only(left: 4, right: 4, bottom: 4),
+          title: Text(ringText(context, '评估资料', 'Assessment details')),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          children: [
+            if (risk.pressure case final pressure?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _pressureReading(context, pressure),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text(
+                      '${_pressureSource(context, pressure)} · ${_cardioDate(context, pressure.at)} ${TimeOfDay.fromDateTime(pressure.at).format(context)}',
+                    ),
+                    if (pressure.count > 1)
+                      Text(
+                        ringText(
+                          context,
+                          '${pressure.count} 次同源读数均值',
+                          'Average of ${pressure.count} readings from one source',
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Wrap(
+              spacing: 6,
+              children: [
+                if (view.pressures.isNotEmpty)
+                  TextButton(
+                    onPressed: busy ? null : onPressure,
+                    child: Text(
+                      automaticPressure
+                          ? ringText(context, '选择评估用血压', 'Choose a reading')
+                          : ringText(context, '更换血压记录', 'Change reading'),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: busy ? null : onReference,
+                  child: Text(
+                    ringText(context, '录入静息血压', 'Add resting blood pressure'),
+                  ),
+                ),
+                TextButton(
+                  onPressed: busy ? null : onBasics,
+                  child: Text(ringText(context, '编辑基本资料', 'Edit profile')),
+                ),
+                TextButton(
+                  onPressed: busy ? null : onQuestions,
+                  child: Text(ringText(context, '编辑风险资料', 'Edit risk factors')),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _pendingAssessment(BuildContext context, CardioRisk risk) {
     final issues = risk.issues;
     final missing = [
       if (risk.actualAge == null) ringText(context, '出生日期', 'date of birth'),
@@ -55,220 +177,57 @@ class _CardioRiskPanel extends StatelessWidget {
         (risk.status == 'NOT_APPLICABLE' &&
             issues.contains('priorCvd') &&
             risk.actualAge != null);
-    final missingBasics = missing.isNotEmpty;
-    final missingAnswers = issues.any(
-      {'smoking', 'diabetes', 'treated', 'priorCvd'}.contains,
-    );
-    final needsConfirmation = issues.contains('resting_confirmation');
-    final (caption, action, callback) = unsupported
-        ? (
-            ringText(
-              context,
-              '仍可查看你的真实测量趋势。',
-              'Your recorded trends are still available.',
-            ),
-            '',
-            null,
-          )
-        : missingBasics
-        ? (
-            ringText(
-              context,
-              '补充${missing.join('、')}后即可继续评估。',
-              'Add your ${missing.join(', ')} to continue your assessment.',
-            ),
-            ringText(context, '完善基本资料', 'Complete my profile'),
-            onBasics,
-          )
-        : missingAnswers
-        ? (
-            ringText(
-              context,
-              '回答吸烟、用药、糖尿病和心血管病史四个问题。',
-              'Answer four questions about smoking, medication, diabetes and cardiovascular history.',
-            ),
-            ringText(context, '回答四个问题', 'Answer four questions'),
-            onQuestions,
-          )
-        : needsConfirmation
-        ? (
-            ringText(
-              context,
-              '请确认这组手表袖带读数是在静息时测量的。',
-              'Confirm the watch cuff reading was taken at rest.',
-            ),
-            ringText(context, '核对血压记录', 'Check the reading'),
-            onPressure,
-          )
-        : (
-            ringText(
-              context,
-              '补一条静息血压，了解你的心血管年龄。',
-              'Add a resting blood pressure reading to learn your estimated heart age.',
-            ),
-            ringText(context, '录入静息血压', 'Add resting blood pressure'),
-            onReference,
-          );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _CardioPanel(
-          tinted: true,
-          children: [
-            Text(
-              ringText(context, '估算心血管年龄', 'Estimated heart age'),
-              style: text.titleMedium?.copyWith(
-                color: _cardioInk,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 6),
-            if (risk.ready) ...[
-              Text(
-                _cardioAge(context, risk.age!),
-                key: const Key('cardio-heart-age'),
-                style: text.displaySmall?.copyWith(
-                  color: _cardioInk,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 9),
-              _CardioAgeRuler(risk: risk),
-              const SizedBox(height: 8),
-              Text(
-                ringText(
-                  context,
-                  '评估于 ${_cardioDate(context, risk.on)}',
-                  'Estimated ${_cardioDate(context, risk.on)}',
-                ),
-                style: text.bodySmall,
-              ),
-            ] else ...[
-              Text(
-                unsupported
-                    ? ringText(
-                        context,
-                        '当前资料不适用此模型',
-                        'This model does not apply to your profile',
-                      )
-                    : caption,
-                style: text.bodyLarge,
-              ),
-              if (unsupported) ...[
-                const SizedBox(height: 5),
-                Text(caption, style: text.bodySmall),
-              ],
-              if (callback != null) ...[
-                const SizedBox(height: 10),
-                FilledButton(
-                  onPressed: busy ? null : callback,
-                  child: Text(action),
-                ),
-              ],
-            ],
-            const SizedBox(height: 5),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: EdgeInsets.zero,
-              title: Text(
-                ringText(context, '查看计算依据', 'View calculation details'),
-              ),
-              expandedCrossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  ringText(
-                    context,
-                    'Framingham 2008 · BMI 版',
-                    'Framingham 2008 · BMI',
-                  ),
-                  style: text.titleSmall,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  ringText(
-                    context,
-                    'Framingham BMI 模型用年龄、性别、身高体重、静息血压和四项风险资料估算首次事件风险，再换算成同等风险的参考年龄。适用于 30–74 岁、无既往心血管疾病的人群。模型依据美国人群，尚未针对中国会员校准，供健康管理参考。',
-                    'Framingham BMI uses age, sex, height, weight, resting blood pressure and risk factors to estimate first-event risk. Heart age is the reference age with the same estimated risk. It applies to adults aged 30–74 with no prior cardiovascular disease. It was developed in a US population and has not been calibrated for Say Ring members in China.',
-                  ),
-                ),
-                if (risk.pressure case final pressure?) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    _pressureReading(context, pressure),
-                    style: text.titleSmall,
-                  ),
-                  Text(
-                    '${_pressureSource(context, pressure)} · ${_cardioDate(context, pressure.at)} · ${TimeOfDay.fromDateTime(pressure.at).format(context)}',
-                  ),
-                  Text(
-                    pressure.count > 1
-                        ? ringText(
-                            context,
-                            '同源静息读数均值',
-                            'Average of readings from the same source',
-                          )
-                        : ringText(context, '单次测量', 'Single reading'),
-                    style: text.bodySmall,
-                  ),
-                ],
-                Wrap(
-                  spacing: 4,
-                  children: [
-                    if (view.pressures.isNotEmpty)
-                      TextButton(
-                        onPressed: busy ? null : onPressure,
-                        child: Text(
-                          automaticPressure
-                              ? ringText(
-                                  context,
-                                  '自动选择最近记录',
-                                  'Use latest eligible reading',
-                                )
-                              : ringText(
-                                  context,
-                                  '更换血压记录',
-                                  'Choose blood pressure',
-                                ),
-                        ),
-                      ),
-                    TextButton(
-                      onPressed: busy ? null : onReference,
-                      child: Text(
-                        ringText(
-                          context,
-                          '录入静息血压',
-                          'Add resting blood pressure',
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: busy ? null : onBasics,
-                      child: Text(
-                        ringText(context, '编辑基本资料', 'Edit my profile'),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: busy ? null : onQuestions,
-                      child: Text(
-                        ringText(context, '编辑风险资料', 'Edit risk factors'),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => launchUrl(
-                        Uri.parse(_cardioSource),
-                        mode: LaunchMode.externalApplication,
-                      ),
-                      child: const Text('Framingham Heart Study ↗'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ],
+    final (caption, label, action) = switch (issues) {
+      _ when unsupported => (
+        ringText(
+          context,
+          '当前资料不适用此模型',
+          'This model does not apply to your profile',
         ),
-        if (risk.ready) ...[
-          const SizedBox(height: 14),
-          _CardioRiskProbability(value: risk.riskPercent!),
+        null,
+        null,
+      ),
+      _ when missing.isNotEmpty => (
+        ringText(
+          context,
+          '缺少${missing.join('、')}',
+          'Missing ${missing.join(', ')}',
+        ),
+        ringText(context, '完善基本资料', 'Complete my profile'),
+        onBasics,
+      ),
+      _
+          when issues.any(
+            {'smoking', 'diabetes', 'treated', 'priorCvd'}.contains,
+          ) =>
+        (
+          null,
+          ringText(context, '填写风险问卷', 'Answer risk questions'),
+          onQuestions,
+        ),
+      _ when issues.contains('resting_confirmation') => (
+        null,
+        ringText(context, '核对静息读数', 'Confirm resting reading'),
+        onPressure,
+      ),
+      _ => (
+        null,
+        ringText(context, '录入静息血压', 'Add resting blood pressure'),
+        onReference,
+      ),
+    };
+    return _CardioPanel(
+      tinted: true,
+      children: [
+        _CardioHeading(
+          Icons.monitor_heart_outlined,
+          ringText(context, '心血管评估', 'Cardiovascular assessment'),
+          color: _cardioInk,
+        ),
+        if (caption != null) ...[const SizedBox(height: 7), Text(caption)],
+        if (label != null) ...[
+          const SizedBox(height: 10),
+          FilledButton(onPressed: busy ? null : action, child: Text(label)),
         ],
       ],
     );
@@ -278,6 +237,7 @@ class _CardioRiskPanel extends StatelessWidget {
 class _CardioAgeRuler extends StatelessWidget {
   const _CardioAgeRuler({required this.risk});
   final CardioRisk risk;
+  static const _actualInk = SaydianColors.techBlue;
 
   @override
   Widget build(BuildContext context) {
@@ -286,19 +246,20 @@ class _CardioAgeRuler extends StatelessWidget {
       '<30' => 30,
       _ => 74,
     };
-    final actual = risk.actualAge ?? age;
+    final actual = risk.actualAge!;
     double position(num value) => (value.clamp(30, 74) - 30) / 44;
     return Column(
+      key: const Key('cardio-age-ruler'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ExcludeSemantics(
           child: SizedBox(
-            height: 18,
+            height: 27,
             child: Stack(
               alignment: Alignment.center,
               children: [
                 Container(
-                  height: 6,
+                  height: 8,
                   decoration: BoxDecoration(
                     color: const Color(0xffead6de),
                     borderRadius: BorderRadius.circular(8),
@@ -306,31 +267,37 @@ class _CardioAgeRuler extends StatelessWidget {
                 ),
                 Align(
                   alignment: Alignment(position(actual) * 2 - 1, 0),
-                  child: const Icon(
-                    Icons.circle,
-                    color: Color(0xff416970),
-                    size: 13,
+                  child: const SizedBox.square(
+                    dimension: 22,
+                    child: Center(
+                      child: Icon(Icons.circle, color: _actualInk, size: 11),
+                    ),
                   ),
                 ),
                 Align(
                   alignment: Alignment(position(age) * 2 - 1, 0),
-                  child: const Icon(
-                    Icons.circle_outlined,
-                    color: _cardioInk,
-                    size: 17,
+                  child: const SizedBox.square(
+                    dimension: 22,
+                    child: Center(
+                      child: Icon(
+                        Icons.circle_outlined,
+                        color: _cardioInk,
+                        size: 22,
+                      ),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 5),
         Wrap(
           spacing: 15,
           runSpacing: 6,
           children: [
             _CardioLegend(
-              color: const Color(0xff416970),
+              color: _actualInk,
               text: ringText(
                 context,
                 '实际 ${_cardioAge(context, actual)}',
@@ -340,11 +307,7 @@ class _CardioAgeRuler extends StatelessWidget {
             _CardioLegend(
               color: _cardioInk,
               hollow: true,
-              text: ringText(
-                context,
-                '估算 ${_cardioAge(context, risk.age!)}',
-                'Estimated ${_cardioAge(context, risk.age!)}',
-              ),
+              text: ringText(context, '估算', 'Estimated'),
             ),
           ],
         ),
@@ -373,7 +336,7 @@ class _CardioLegend extends StatelessWidget {
         size: 12,
       ),
       const SizedBox(width: 5),
-      Flexible(child: Text(text, style: Theme.of(context).textTheme.bodySmall)),
+      Flexible(child: Text(text)),
     ],
   );
 }
@@ -389,53 +352,59 @@ class _CardioRiskProbability extends StatelessWidget {
       Localizations.localeOf(context).toLanguageTag(),
     );
     final riskText = cardioRiskPercent(value, precision.format);
-    final perHundred = value < 1 && value > 0
-        ? ringText(context, '少于 1 位', 'fewer than 1')
-        : ringText(
-            context,
-            '约 ${_cardioNumber(context, value.round())} 位',
-            'about ${_cardioNumber(context, value.round())}',
-          );
     final style = Theme.of(context).textTheme;
     return _CardioPanel(
       children: [
-        Text(
+        _CardioHeading(
+          Icons.grid_view_rounded,
           ringText(
             context,
             '未来 10 年首次心血管事件风险',
             '10-year risk of a first cardiovascular event',
           ),
-          style: style.titleMedium,
         ),
         const SizedBox(height: 10),
         Wrap(
-          spacing: 20,
+          spacing: 24,
           runSpacing: 10,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(
               riskText,
               key: const Key('cardio-risk-percent'),
-              style: style.displaySmall?.copyWith(
+              style: style.displayLarge?.copyWith(
                 color: _cardioInk,
+                fontSize: 44,
                 fontWeight: FontWeight.w800,
+                height: 1.1,
               ),
             ),
             ExcludeSemantics(
               child: CustomPaint(
                 key: const Key('cardio-hundred-dots'),
-                size: const Size(70, 57),
+                size: const Size.square(100),
                 painter: _HundredDots(value.toDouble()),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text(
-          ringText(
-            context,
-            '每 100 位情况相近的人中，估计 $perHundred 在 10 年内首次发生心血管事件。',
-            'Out of 100 people with similar risk factors, $perHundred would be expected to have a first cardiovascular event within 10 years.',
+        const SizedBox(height: 6),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton(
+            key: const Key('cardio-model-source'),
+            style: TextButton.styleFrom(padding: EdgeInsets.zero),
+            onPressed: () => launchUrl(
+              Uri.parse(_cardioSource),
+              mode: LaunchMode.externalApplication,
+            ),
+            child: Text(
+              ringText(
+                context,
+                '根据美国 Framingham 模型计算',
+                'Based on the U.S. Framingham model',
+              ),
+            ),
           ),
         ),
       ],
@@ -451,15 +420,24 @@ class _HundredDots extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final paint = Paint();
     final dx = size.width / 10, dy = size.height / 10;
+    final radius = math.min(dx, dy) * .32;
     for (var row = 0; row < 10; row++) {
       for (var col = 0; col < 10; col++) {
         final portion = (value - 10 * row - col).clamp(0.0, 1.0);
         final center = Offset(dx * (col + .5), dy * (row + .5));
-        canvas.drawCircle(center, 2.05, paint..color = const Color(0xffead6de));
-        if (portion > 0) {
-          canvas.drawCircle(
-            center,
-            2.05 * math.sqrt(portion),
+        canvas.drawCircle(
+          center,
+          radius,
+          paint..color = const Color(0xffead6de),
+        );
+        if (portion == 1) {
+          canvas.drawCircle(center, radius, paint..color = _cardioInk);
+        } else if (portion > 0) {
+          canvas.drawArc(
+            Rect.fromCircle(center: center, radius: radius),
+            -math.pi / 2,
+            math.pi * 2 * portion,
+            true,
             paint..color = _cardioInk,
           );
         }
@@ -488,42 +466,227 @@ String? _cardioTrendName(BuildContext context, CardioTrend series) {
     'BLOOD_PRESSURE' when series.key.contains('systolic') => ringText(
       context,
       '收缩压',
-      'Systolic pressure',
+      'Systolic',
     ),
     'BLOOD_PRESSURE' when series.key.contains('diastolic') => ringText(
       context,
       '舒张压',
-      'Diastolic pressure',
+      'Diastolic',
     ),
     'HEART_RATE' => ringText(context, '心率', 'Heart rate'),
-    'SLEEP' => ringText(context, '睡眠时长', 'Sleep duration'),
+    'SLEEP' => ringText(context, '睡眠', 'Sleep'),
     'STEPS' => ringText(context, '步数', 'Steps'),
     'BLOOD_OXYGEN' => ringText(context, '血氧', 'Blood oxygen'),
-    'HRV' => ringText(context, '心率变异性', 'HRV'),
+    'HRV' => 'HRV',
     _ => null,
   };
   return name == null
       ? null
       : series.reference
-      ? '$name · ${ringText(context, '参考测量', 'Reference')}'
+      ? '$name · ${ringText(context, '参考', 'Reference')}'
       : name;
+}
+
+class _CardioTrendsPanel extends StatelessWidget {
+  const _CardioTrendsPanel({
+    required this.view,
+    required this.days,
+    required this.busy,
+    required this.onDay,
+  });
+
+  final CardioView view;
+  final int days;
+  final bool busy;
+  final ValueChanged<int> onDay;
+
+  @override
+  Widget build(BuildContext context) {
+    final dates = view.dates;
+    final charts = [
+      for (final series in view.trends)
+        if (dates.any(series.points.containsKey))
+          if (_cardioTrendName(context, series) case final name?)
+            _CardioMiniTrend(name: name, series: series, dates: dates),
+    ];
+    return _CardioPanel(
+      children: [
+        _CardioHeading(
+          Icons.show_chart_rounded,
+          ringText(context, '健康趋势', 'Health trends'),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final period in [7, 30, 90])
+              ChoiceChip(
+                key: ValueKey('cardio-days-$period'),
+                label: Text(ringText(context, '$period 天', '$period days')),
+                selected: days == period,
+                selectedColor: SaydianColors.techBlueSoft,
+                onSelected: busy
+                    ? null
+                    : (selected) {
+                        if (selected && days != period) onDay(period);
+                      },
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (charts.isEmpty)
+          Text(ringText(context, '暂无趋势记录', 'No trend records'))
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const gap = 10.0;
+              final oneColumn =
+                  constraints.maxWidth < 254 ||
+                  MediaQuery.textScalerOf(context).scale(1) >= 1.5;
+              final width = oneColumn
+                  ? constraints.maxWidth
+                  : (constraints.maxWidth - gap) / 2;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final chart in charts)
+                    SizedBox(width: width, child: chart),
+                ],
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+class _CardioMiniTrend extends StatelessWidget {
+  const _CardioMiniTrend({
+    required this.name,
+    required this.series,
+    required this.dates,
+  });
+
+  final String name;
+  final CardioTrend series;
+  final List<String> dates;
+
+  @override
+  Widget build(BuildContext context) {
+    final values = [for (final date in dates) series.points[date]?.toDouble()];
+    final latest = values.lastIndexWhere((value) => value != null);
+    final value = values[latest]!;
+    final date = DateTime.tryParse(dates[latest]);
+    final unit = series.unit == 'steps'
+        ? ringText(context, '步', 'steps')
+        : series.unit;
+    final (icon, color) = switch (series.metric) {
+      'BLOOD_PRESSURE' => (Icons.monitor_heart_outlined, _cardioInk),
+      'HEART_RATE' => (Icons.favorite_border_rounded, _cardioInk),
+      'SLEEP' => (Icons.bedtime_outlined, SaydianColors.techViolet),
+      'STEPS' => (Icons.directions_walk_rounded, SaydianColors.techBlue),
+      'BLOOD_OXYGEN' => (Icons.water_drop_outlined, SaydianColors.techCyanDark),
+      _ => (Icons.show_chart_rounded, SaydianColors.techBlue),
+    };
+    final content = Container(
+      key: ValueKey('cardio-trend-${series.key}'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(color.withValues(alpha: .055), Colors.white),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 17, color: color),
+              const SizedBox(width: 5),
+              Expanded(child: Text(name)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${_cardioNumber(context, value)}${unit == '%' ? '' : ' '}$unit'
+                .trim(),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(color: color),
+          ),
+          const SizedBox(height: 8),
+          ExcludeSemantics(
+            child: SizedBox(
+              height: 38,
+              child: CustomPaint(painter: _CardioSparkline(values, color)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (date == null) return content;
+    return Tooltip(message: _cardioDate(context, date), child: content);
+  }
+}
+
+class _CardioSparkline extends CustomPainter {
+  _CardioSparkline(this.values, this.color);
+
+  final List<double?> values;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final low = values.nonNulls.reduce(math.min),
+        high = values.nonNulls.reduce(math.max);
+    canvas.drawLine(
+      Offset(0, size.height - 1),
+      Offset(size.width, size.height - 1),
+      Paint()..color = color.withValues(alpha: .18),
+    );
+    final ink = Paint()
+      ..color = color
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    final latest = values.lastIndexWhere((value) => value != null);
+    Offset? previous;
+    for (var i = 0; i < values.length; i++) {
+      final value = values[i];
+      if (value == null) {
+        previous = null;
+        continue;
+      }
+      final fraction = high == low ? .5 : (value - low) / (high - low);
+      final point = Offset(
+        4 +
+            (size.width - 8) *
+                (values.length == 1 ? .5 : i / (values.length - 1)),
+        size.height - 4 - (size.height - 8) * fraction,
+      );
+      if (previous != null) canvas.drawLine(previous, point, ink);
+      canvas.drawCircle(point, i == latest ? 3.25 : 1.6, ink);
+      previous = point;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CardioSparkline oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.values != values;
 }
 
 class _CardioAiPanel extends StatelessWidget {
   const _CardioAiPanel({
     required this.view,
-    required this.days,
     required this.busy,
     required this.pollPaused,
-    required this.onDay,
     required this.onRefresh,
     required this.onGenerate,
     required this.onWithdraw,
   });
+
   final CardioView view;
-  final int days;
   final bool busy, pollPaused;
-  final ValueChanged<int> onDay;
   final VoidCallback onRefresh, onGenerate, onWithdraw;
 
   @override
@@ -537,299 +700,133 @@ class _CardioAiPanel extends StatelessWidget {
         const <String, Object?>{};
     final summary = ringRows(body['summary']).firstOrNull?['text'];
     final step = ringRows(body['suggestions']).firstOrNull?['text'];
+    final ready = report?.ready == true;
     final running = !view.stale && report?.running == true;
     final blocks = view.blocks;
-    final statuses = [
-      if (blocks.contains('consent'))
-        ringText(
-          context,
-          '当前账号可查看风险评估和测量趋势，在线 AI 分析暂不可用。',
-          'Your risk assessment and trends remain available. Online AI analysis is unavailable for this account.',
-        ),
-      if (blocks.contains('credits'))
-        ringText(
-          context,
-          '没有可用的健康报告次数。',
-          'You have no report credits remaining.',
-        ),
-      if (blocks.contains('data'))
-        ringText(
-          context,
-          '有 3 天可分析的记录，或完成风险评估后，即可生成解读。',
-          'Generate an analysis after logging three eligible days or completing your risk estimate.',
-        ),
-      if (blocks.contains('service'))
-        ringText(
-          context,
-          'AI 分析暂不可用，可以查看本期趋势。',
-          'AI analysis is unavailable. Your trends are available below.',
-        ),
+    final canWithdraw =
+        !blocks.contains('consent') && (!blocks.contains('service') || ready);
+    final status = switch (blocks) {
+      _ when blocks.contains('consent') || blocks.contains('service') =>
+        ringText(context, '在线分析暂不可用', 'Online analysis unavailable'),
+      _ when blocks.contains('credits') => ringText(
+        context,
+        '分析次数已用完',
+        'No analysis credits left',
+      ),
+      _ when blocks.contains('data') => ringText(
+        context,
+        '需 3 天记录或完成风险评估',
+        'Add 3 days of records or complete the assessment',
+      ),
+      _ => ringText(context, '暂无分析', 'No analysis yet'),
+    };
+    final details = [
+      for (final row in ringRows(body['insights']))
+        if (row['text'] case final String insight
+            when insight != summary && insight != step)
+          insight,
+      ...(body['limitations'] as List? ?? const []).whereType<String>(),
     ];
     return _CardioPanel(
       children: [
-        Text(
-          ringText(context, 'AI 心血管健康分析', 'AI cardiovascular analysis'),
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 6,
-          runSpacing: 5,
+        Row(
           children: [
-            for (final value in [7, 30, 90])
-              ChoiceChip(
-                key: ValueKey('cardio-days-$value'),
-                label: Text(ringText(context, '近 $value 天', '$value days')),
-                selected: days == value,
-                onSelected: busy || days == value ? null : (_) => onDay(value),
+            Expanded(
+              child: _CardioHeading(
+                Icons.auto_awesome_outlined,
+                ringText(context, 'AI 分析', 'AI analysis'),
+              ),
+            ),
+            if (canWithdraw)
+              PopupMenuButton<void>(
+                tooltip: ringText(context, '分析选项', 'Analysis options'),
+                icon: const Icon(Icons.more_horiz_rounded),
+                enabled: !busy,
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    onTap: onWithdraw,
+                    child: Text(
+                      ringText(
+                        context,
+                        '撤回分析授权',
+                        'Withdraw analysis permission',
+                      ),
+                    ),
+                  ),
+                ],
               ),
           ],
         ),
-        if (report?.ready == true && summary is String) ...[
-          const SizedBox(height: 11),
-          Text(
-            view.stale
-                ? ringText(
-                    context,
-                    '上次分析 · ${_cardioDate(context, report!.on)}',
-                    'Previous analysis · ${_cardioDate(context, report.on)}',
-                  )
-                : ringText(
-                    context,
-                    'AI 观察 · ${_cardioDate(context, report!.on)}',
-                    'AI insight · ${_cardioDate(context, report.on)}',
-                  ),
-            style: Theme.of(
-              context,
-            ).textTheme.labelMedium?.copyWith(color: _cardioInk),
-          ),
-          if (english && report.english.isEmpty)
-            Text(
-              'Original report in Chinese',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          const SizedBox(height: 4),
-          Text(summary),
-          if (step is String) ...[
-            const SizedBox(height: 7),
-            Text(
-              step,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-            ),
-          ],
-        ],
-        if (running) ...[
-          const SizedBox(height: 10),
-          if (!pollPaused) const LinearProgressIndicator(),
-          const SizedBox(height: 6),
-          Text(
-            pollPaused
-                ? ringText(
-                    context,
-                    '报告仍在处理，可以稍后刷新查看。',
-                    'Your report is processing. Check again shortly.',
-                  )
-                : ringText(context, '正在分析本期记录…', 'Analyzing your records…'),
-          ),
-          if (pollPaused)
-            TextButton(
-              onPressed: busy ? null : onRefresh,
-              child: Text(ringText(context, '刷新状态', 'Check status')),
-            ),
-        ] else ...[
-          if (report?.failed == true && !view.stale)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                ringText(
-                  context,
-                  '上次分析未完成，已按规则返还次数。',
-                  'The last analysis did not finish. Your credit was returned.',
-                ),
-              ),
-            ),
-          if (view.canGenerate && (report?.ready != true || view.stale)) ...[
-            const SizedBox(height: 8),
+        if (ready && summary is String) ...[
+          if (view.stale)
             Text(
               ringText(
                 context,
-                '将使用 1 次 · 剩余 ${view.credits} 次',
-                'Uses 1 credit · ${view.credits} available',
+                '上次分析 · ${_cardioDate(context, report!.on)}',
+                'Previous analysis · ${_cardioDate(context, report.on)}',
               ),
+              style: Theme.of(context).textTheme.titleSmall,
             ),
-            FilledButton.tonal(
-              onPressed: busy ? null : onGenerate,
-              child: Text(ringText(context, '生成分析', 'Generate analysis')),
-            ),
-          ] else if (report?.ready != true || view.stale) ...[
-            for (final status in statuses)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(status),
-              ),
-          ],
+          const SizedBox(height: 5),
+          Text(summary),
+          if (step is String) ...[const SizedBox(height: 5), Text(step)],
         ],
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: Text(
-            ringText(context, '查看依据与同期趋势', 'View evidence and trends'),
-          ),
-          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (view.stale)
-              Text(
-                ringText(
-                  context,
-                  '以下图表为本期记录。上次分析保留其原评估日期与依据。',
-                  'The charts show this period. The previous analysis keeps its original date and evidence.',
-                ),
+        if (running) ...[
+          const SizedBox(height: 10),
+          if (pollPaused)
+            OutlinedButton.icon(
+              onPressed: busy ? null : onRefresh,
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(ringText(context, '查看分析进度', 'Check analysis status')),
+            )
+          else
+            LinearProgressIndicator(
+              semanticsLabel: ringText(context, '分析中', 'Analyzing'),
+            ),
+        ] else ...[
+          if (report?.failed == true && !view.stale)
+            Text(
+              ringText(
+                context,
+                '分析失败，次数已退回',
+                'Analysis failed. Credit returned.',
               ),
-            if (report?.ready == true &&
-                view.stale &&
-                report!.risk.pressure != null)
-              Text(
-                ringText(
-                  context,
-                  '上次血压依据 ${_pressureReading(context, report.risk.pressure!)}',
-                  'Previous assessment used ${_pressureReading(context, report.risk.pressure!)}',
-                ),
+            ),
+          if (view.canGenerate && (!ready || view.stale)) ...[
+            const SizedBox(height: 8),
+            FilledButton.tonalIcon(
+              onPressed: busy ? null : onGenerate,
+              icon: const Icon(Icons.auto_awesome_rounded),
+              label: Text(
+                ringText(context, '生成分析 · 1 次', 'Generate · 1 credit'),
               ),
-            if (view.trends.isEmpty)
-              Text(
-                ringText(
-                  context,
-                  '本期暂无可绘制的记录',
-                  'No trend records for this period',
-                ),
+            ),
+            Text(
+              ringText(
+                context,
+                '剩余 ${view.credits} 次',
+                '${view.credits} credits left',
               ),
-            for (final series in view.trends)
-              if (_cardioTrendName(context, series) case final name?)
-                _CardioMiniTrend(name: name, series: series, dates: view.dates),
-            for (final row in ringRows(body['insights']))
-              if (row['text'] case final String insight)
+            ),
+          ] else if (!ready || view.stale)
+            Text(status),
+        ],
+        if (ready && details.isNotEmpty)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(ringText(context, '分析详情', 'Analysis details')),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final detail in details)
                 Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(insight),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(detail),
                 ),
-            for (final limitation
-                in (body['limitations'] as List? ?? const [])
-                    .whereType<String>())
-              Padding(
-                padding: const EdgeInsets.only(top: 5),
-                child: Text(
-                  limitation,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            if (!blocks.contains('consent') &&
-                (!blocks.contains('service') || report?.ready == true))
-              TextButton(
-                onPressed: busy ? null : onWithdraw,
-                child: Text(
-                  ringText(context, '撤回分析授权', 'Withdraw analysis permission'),
-                ),
-              ),
-          ],
-        ),
+            ],
+          ),
       ],
     );
   }
-}
-
-class _CardioMiniTrend extends StatelessWidget {
-  const _CardioMiniTrend({
-    required this.name,
-    required this.series,
-    required this.dates,
-  });
-  final String name;
-  final CardioTrend series;
-  final List<String> dates;
-
-  @override
-  Widget build(BuildContext context) {
-    if (dates.isEmpty || series.points.isEmpty) return const SizedBox.shrink();
-    final values = [for (final date in dates) series.points[date]?.toDouble()];
-    final value = values.nonNulls.lastOrNull;
-    if (value == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(name, style: Theme.of(context).textTheme.titleSmall),
-          Text(
-            ringText(
-              context,
-              '${series.points.length} 天有记录 · 最近 ${_cardioNumber(context, value)} ${series.unit}',
-              '${series.points.length} days recorded · Latest ${_cardioNumber(context, value)} ${series.unit}',
-            ),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 5),
-          SizedBox(
-            height: 42,
-            child: CustomPaint(painter: _CardioSparkline(values)),
-          ),
-          Wrap(
-            spacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            children: [
-              Text(
-                _cardioDate(context, DateTime.parse(dates.first)),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              Text(
-                _cardioDate(context, DateTime.parse(dates.last)),
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CardioSparkline extends CustomPainter {
-  _CardioSparkline(this.values);
-  final List<double?> values;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final low = values.nonNulls.reduce(math.min),
-        high = values.nonNulls.reduce(math.max);
-    canvas.drawLine(
-      Offset(0, size.height - 1),
-      Offset(size.width, size.height - 1),
-      Paint()..color = SaydianColors.line,
-    );
-    final ink = Paint()
-      ..color = _cardioInk
-      ..strokeWidth = 2;
-    Offset? previous;
-    for (var i = 0; i < values.length; i++) {
-      final value = values[i];
-      if (value == null) {
-        previous = null;
-        continue;
-      }
-      final fraction = high == low ? .5 : (value - low) / (high - low);
-      final point = Offset(
-        3 + (size.width - 6) * i / math.max(1, values.length - 1),
-        size.height - 4 - (size.height - 8) * fraction,
-      );
-      if (previous != null) canvas.drawLine(previous, point, ink);
-      canvas.drawCircle(point, 2.25, ink);
-      previous = point;
-    }
-  }
-
-  @override
-  bool shouldRepaint(_CardioSparkline oldDelegate) =>
-      oldDelegate.values != values;
 }
 
 class _CardioSharePanel extends StatelessWidget {
@@ -849,55 +846,50 @@ class _CardioSharePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final card = view.share;
-    final age = card['age'],
-        risk = card['risk10yPercent'],
-        insight = ringMap(card['insight']);
-    final output =
-        insight[Localizations.localeOf(context).languageCode == 'zh'
-            ? 'zh'
-            : 'en'];
+    final insight = ringMap(card['insight']).values.whereType<String>();
     final fields = [
-      if (age != null) ringText(context, '估算年龄', 'estimated heart age'),
-      if (risk != null) ringText(context, '10 年风险', '10-year risk'),
-      if (output is String) ringText(context, '一句 AI 解读', 'one AI insight'),
+      if (card['age'] != null) ringText(context, '估算年龄', 'Estimated heart age'),
+      if (card['risk10yPercent'] != null)
+        ringText(context, '10 年风险', '10-year risk'),
+      if (insight.any((text) => text.trim().isNotEmpty))
+        ringText(context, 'AI 解读', 'AI insight'),
     ];
     return _CardioPanel(
       children: [
-        Text(
-          ringText(context, '和关心你的人分享', 'Share with someone who cares'),
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 6),
-        Text(
-          ringText(
-            context,
-            '持链接的亲友可看${fields.join('、')}，链接 7 天有效。',
-            'Anyone with the link can see ${fields.join(', ')} for seven days.',
-          ),
-        ),
-        if (output is String)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(output, style: Theme.of(context).textTheme.bodySmall),
+        if (fields.isNotEmpty)
+          Text(
+            ringText(
+              context,
+              '${fields.join('、')} · 持链接可查看 7 天',
+              '${fields.join(', ')} · Anyone with the link can view for 7 days',
+            ),
           ),
         if (note.isNotEmpty)
           Padding(padding: const EdgeInsets.only(top: 8), child: Text(note)),
         const SizedBox(height: 8),
-        Builder(
-          builder: (anchor) => FilledButton.icon(
-            key: const Key('cardio-share-report'),
-            onPressed: busy ? null : () => onShare(anchor),
-            icon: const Icon(Icons.ios_share_rounded),
-            label: Text(ringText(context, '分享给亲友', 'Share with loved ones')),
-          ),
-        ),
-        TextButton(
-          onPressed: busy ? null : onNote,
-          child: Text(
-            note.isEmpty
-                ? ringText(context, '加一句留言（可选）', 'Add a note (optional)')
-                : ringText(context, '修改留言', 'Edit note'),
-          ),
+        Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Builder(
+              builder: (anchor) => FilledButton.icon(
+                key: const Key('cardio-share-report'),
+                onPressed: busy ? null : () => onShare(anchor),
+                icon: const Icon(Icons.ios_share_rounded),
+                label: Text(
+                  ringText(context, '分享给亲友', 'Share with loved ones'),
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: busy ? null : onNote,
+              child: Text(
+                note.isEmpty
+                    ? ringText(context, '加留言', 'Add a note')
+                    : ringText(context, '修改留言', 'Edit note'),
+              ),
+            ),
+          ],
         ),
       ],
     );
