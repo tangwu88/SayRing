@@ -435,16 +435,22 @@ Future<CardioSelection?> _showCardioPressure(
   List<CardioPressure> choices,
   CardioPressure? current,
 ) async {
-  final selected = await showDialog<CardioPressure>(
+  final selectedKey = await showDialog<String>(
     context: context,
     builder: (context) => SimpleDialog(
       title: Text(
         ringText(context, '选择评估用的血压', 'Choose a blood pressure reading'),
       ),
       children: [
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context, ''),
+          child: Text(
+            ringText(context, '自动选择最近记录', 'Use latest eligible reading'),
+          ),
+        ),
         for (final item in choices)
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, item),
+            onPressed: () => Navigator.pop(context, item.key),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Column(
@@ -469,7 +475,9 @@ Future<CardioSelection?> _showCardioPressure(
       ],
     ),
   );
-  if (selected == null || !context.mounted) return null;
+  if (selectedKey == null || !context.mounted) return null;
+  if (selectedKey.isEmpty) return defaultCardioSelection;
+  final selected = choices.firstWhere((item) => item.key == selectedKey);
   if (selected.watch) {
     final confirmed = await showDialog<bool>(
       context: context,

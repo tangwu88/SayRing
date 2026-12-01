@@ -298,7 +298,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
   late CardioSelection _selection = widget.selection ?? defaultCardioSelection;
   int _days = 7, _request = 0, _pollAttempts = 0;
   bool _loading = true, _busy = false, _sharing = false, _offline = false;
-  bool _pollPaused = false;
+  bool _pollPaused = false, _profileIncomplete = false;
   Timer? _timer;
   String? _jobDigest, _jobKey, _shareRetryKey, _shareToken;
   String _note = '';
@@ -348,6 +348,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
       setState(() {
         _view = result;
         _offline = false;
+        _profileIncomplete = false;
         _loading = false;
         _pollPaused = false;
       });
@@ -355,11 +356,13 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
       if (!result.stale && result.report?.running == true) {
         _poll(result.report!);
       }
-    } catch (_) {
+    } catch (error) {
       if (!_active || request != _request) return;
       setState(() {
         _loading = false;
-        _offline = true;
+        _profileIncomplete =
+            error is ApiException && error.code == 'screen_profile_incomplete';
+        _offline = !_profileIncomplete;
         _view = null;
       });
     }
@@ -518,7 +521,11 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
     await _controller.cardiovascularRequest(
       'POST',
       'consent',
-      data: {'granted': grant, if (grant) 'version': version},
+      data: {
+        'granted': grant,
+        if (grant) 'version': version,
+        if (grant) 'locale': info['locale'],
+      },
     );
     if (_active) await _load();
   });
@@ -619,6 +626,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
           if (view != null) ...[
             _CardioRiskPanel(
               view: view,
+              automaticPressure: _selection.key == null,
               busy: tapLocked,
               onBasics: _editBasics,
               onQuestions: _editQuestions,
@@ -666,7 +674,13 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
             _CardioPanel(
               children: [
                 Text(
-                  _offline
+                  _profileIncomplete
+                      ? ringText(
+                          context,
+                          '完善会员资料后查看报告',
+                          'Complete your profile to view this report',
+                        )
+                      : _offline
                       ? ringText(
                           context,
                           '暂时读不到共享报告',
@@ -688,7 +702,14 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(height: 12),
-                if (_offline)
+                if (_profileIncomplete)
+                  FilledButton(
+                    onPressed: tapLocked ? null : _editBasics,
+                    child: Text(
+                      ringText(context, '完善基本资料', 'Complete my profile'),
+                    ),
+                  )
+                else if (_offline)
                   OutlinedButton(
                     onPressed: _load,
                     child: Text(ringText(context, '重新读取', 'Try again')),

@@ -114,8 +114,25 @@ class CardioView {
   bool get stale => report != null && report!.digest != digest;
   bool get canGenerate => availability['canGenerate'] == true;
   int get credits => availability['credits'] as int? ?? 0;
-  Set<String> get blocks =>
-      (availability['blocks'] as List? ?? const []).whereType<String>().toSet();
+  Set<String> get blocks {
+    if (availability['blocks'] case final List<Object?> values) {
+      return values.whereType<String>().toSet();
+    }
+    // The deployed dashboard returned human-readable reasons before adding codes.
+    return {
+      for (final reason
+          in (availability['reasons'] as List? ?? const []).whereType<String>())
+        if (reason.contains('健康 AI 分析说明'))
+          'consent'
+        else if (reason.contains('健康报告次数'))
+          'credits'
+        else if (reason.contains('3天'))
+          'data'
+        else
+          'service',
+    };
+  }
+
   List<String> get dates => (window['dates'] as List? ?? const [])
       .whereType<String>()
       .toList(growable: false);
@@ -134,5 +151,8 @@ Map<String, Object?> cardioPeriodInput(int days, CardioSelection selection) => {
   if (selection.restingConfirmed) 'restingConfirmed': true,
 };
 
-String cardioRiskPercent(num value, String Function(num) format) =>
-    value > 0 && value < .01 ? '<${format(.01)}%' : '${format(value)}%';
+String cardioRiskPercent(num value, String Function(num) format) {
+  if (value < .01) return '<${format(.01)}%';
+  if (value > 99.99) return '>${format(99.99)}%';
+  return '${format(value)}%';
+}

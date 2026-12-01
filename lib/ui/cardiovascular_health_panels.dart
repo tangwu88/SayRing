@@ -28,6 +28,7 @@ class _CardioPanel extends StatelessWidget {
 class _CardioRiskPanel extends StatelessWidget {
   const _CardioRiskPanel({
     required this.view,
+    required this.automaticPressure,
     required this.busy,
     required this.onBasics,
     required this.onQuestions,
@@ -35,7 +36,7 @@ class _CardioRiskPanel extends StatelessWidget {
     required this.onPressure,
   });
   final CardioView view;
-  final bool busy;
+  final bool busy, automaticPressure;
   final VoidCallback onBasics, onQuestions, onReference, onPressure;
 
   @override
@@ -170,10 +171,19 @@ class _CardioRiskPanel extends StatelessWidget {
               tilePadding: EdgeInsets.zero,
               childrenPadding: EdgeInsets.zero,
               title: Text(
-                ringText(context, '这个年龄怎么算', 'How is this age estimated?'),
+                ringText(context, '查看计算依据', 'View calculation details'),
               ),
               expandedCrossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(
+                  ringText(
+                    context,
+                    'Framingham 2008 · BMI 版',
+                    'Framingham 2008 · BMI',
+                  ),
+                  style: text.titleSmall,
+                ),
+                const SizedBox(height: 6),
                 Text(
                   ringText(
                     context,
@@ -208,7 +218,17 @@ class _CardioRiskPanel extends StatelessWidget {
                       TextButton(
                         onPressed: busy ? null : onPressure,
                         child: Text(
-                          ringText(context, '更换血压记录', 'Choose blood pressure'),
+                          automaticPressure
+                              ? ringText(
+                                  context,
+                                  '自动选择最近记录',
+                                  'Use latest eligible reading',
+                                )
+                              : ringText(
+                                  context,
+                                  '更换血压记录',
+                                  'Choose blood pressure',
+                                ),
                         ),
                       ),
                     TextButton(
@@ -364,7 +384,11 @@ class _CardioRiskProbability extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final riskText = cardioRiskPercent(value, (v) => _cardioNumber(context, v));
+    final precision = NumberFormat(
+      '0.00',
+      Localizations.localeOf(context).toLanguageTag(),
+    );
+    final riskText = cardioRiskPercent(value, precision.format);
     final perHundred = value < 1 && value > 0
         ? ringText(context, '少于 1 位', 'fewer than 1')
         : ringText(
@@ -452,8 +476,12 @@ String _pressureReading(BuildContext context, CardioPressure pressure) =>
 
 String _pressureSource(BuildContext context, CardioPressure pressure) =>
     pressure.watch
-    ? '${pressure.model ?? 'U19'} · ${ringText(context, '手表袖带', 'Watch cuff')}'
-    : ringText(context, '上臂血压计参考值', 'Upper-arm cuff reference');
+    ? '${ringText(context, '腕式气泵', 'Watch cuff')} · ${pressure.model ?? ringText(context, '袖带实测', 'Cuff reading')}'
+    : ringText(
+        context,
+        '手动参考 · 血压计',
+        'Manual reference · Blood pressure monitor',
+      );
 
 String? _cardioTrendName(BuildContext context, CardioTrend series) {
   final name = switch (series.metric) {
@@ -511,31 +539,32 @@ class _CardioAiPanel extends StatelessWidget {
     final step = ringRows(body['suggestions']).firstOrNull?['text'];
     final running = !view.stale && report?.running == true;
     final blocks = view.blocks;
-    final status = blocks.contains('data')
-        ? ringText(
-            context,
-            '有 3 天可分析的记录，或完成风险评估后，即可生成解读。',
-            'Generate an analysis after logging three eligible days or completing your risk estimate.',
-          )
-        : blocks.contains('credits')
-        ? ringText(
-            context,
-            '可用报告次数已用完。',
-            'You have no report credits remaining.',
-          )
-        : blocks.contains('service')
-        ? ringText(
-            context,
-            'AI 分析暂不可用，可以查看本期趋势。',
-            'AI analysis is unavailable. Your trends are available below.',
-          )
-        : blocks.contains('consent')
-        ? ringText(
-            context,
-            '首次生成前，请阅读健康 AI 分析说明。',
-            'Review the health AI notice before generating your first report.',
-          )
-        : '';
+    final statuses = [
+      if (blocks.contains('consent'))
+        ringText(
+          context,
+          '请在 App 内同意当前健康 AI 分析说明。',
+          'Review and accept the current health AI notice in the app.',
+        ),
+      if (blocks.contains('credits'))
+        ringText(
+          context,
+          '没有可用的健康报告次数。',
+          'You have no report credits remaining.',
+        ),
+      if (blocks.contains('data'))
+        ringText(
+          context,
+          '有 3 天可分析的记录，或完成风险评估后，即可生成解读。',
+          'Generate an analysis after logging three eligible days or completing your risk estimate.',
+        ),
+      if (blocks.contains('service'))
+        ringText(
+          context,
+          'AI 分析暂不可用，可以查看本期趋势。',
+          'AI analysis is unavailable. Your trends are available below.',
+        ),
+    ];
     return _CardioPanel(
       children: [
         Text(
@@ -635,12 +664,14 @@ class _CardioAiPanel extends StatelessWidget {
               child: Text(ringText(context, '生成分析', 'Generate analysis')),
             ),
           ] else if (report?.ready != true || view.stale) ...[
-            if (status.isNotEmpty)
+            for (final status in statuses)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(status),
               ),
-            if (blocks.length == 1 && blocks.contains('consent'))
+            if (blocks.contains('consent') &&
+                !blocks.contains('service') &&
+                !blocks.contains('data'))
               OutlinedButton(
                 onPressed: busy ? null : onConsent,
                 child: Text(ringText(context, '阅读分析说明', 'Review AI notice')),

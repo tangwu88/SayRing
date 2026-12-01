@@ -10,6 +10,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:saydian_app/domain/cardiovascular_health.dart';
 import 'package:saydian_app/domain/global_care.dart';
 import 'package:saydian_app/domain/global_account.dart';
 import 'package:saydian_app/domain/models.dart';
@@ -282,6 +285,276 @@ class _MissingStepsStore extends MemoryHealthStore {
 }
 
 void main() {
+  const ring = '/global/api/saydian-app/v2/ring/cardiovascular';
+  const screen = '/global/api/saydian-app/v2/member-health-screen';
+  final member = Session(
+    accessToken: 'test-member-access',
+    refreshToken: '',
+    expiresAt: DateTime.utc(2099),
+    memberId: 'member-fixture',
+    displayName: 'Synthetic',
+  );
+  final screenToken = List.filled(64, 'a').join();
+
+  http.Response reply(Map<String, Object?> data) => http.Response(
+    jsonEncode({'code': 200, 'data': data}),
+    200,
+    headers: {'content-type': 'application/json; charset=utf-8'},
+  );
+
+  http.Response missingRingRoute(http.Request request) => http.Response(
+    jsonEncode({
+      'code': 404,
+      'message':
+          'Cannot ${request.method} ${request.url.path.substring('/global'.length)}',
+    }),
+    404,
+  );
+
+  test(
+    'deployed dashboard serves the same risk, trends and AI availability',
+    () async {
+      final vault = MemorySessionVault();
+      await vault.writeSession(member);
+      var logins = 0;
+      final periods = <String?>[];
+      final api = GlobalSaydianApiClient(
+        vault,
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '$ring/risk-age':
+              expect(
+                request.headers['authorization'],
+                'Bearer ${member.accessToken}',
+              );
+              return missingRingRoute(request);
+            case '$screen/login/session':
+              expect(request.method, 'POST');
+              expect(
+                request.headers['authorization'],
+                'Bearer ${member.accessToken}',
+              );
+              logins++;
+              return reply({
+                'token': screenToken,
+                'expiresAt': '2099-01-01T00:00:00Z',
+              });
+            case '$screen/me/cardiovascular/risk-age':
+              expect(request.headers['authorization'], 'Bearer $screenToken');
+              periods.add(request.url.queryParameters['days']);
+              expect(
+                request.url.queryParameters['pressureKey'],
+                'reference:fixture',
+              );
+              return reply({
+                'risk': {
+                  'status': 'READY',
+                  'evaluatedOn': '2026-12-01',
+                  'actualAge': 44,
+                  'riskAge': {'kind': 'estimate', 'years': 42},
+                  'risk10yPercent': 1.97,
+                  'issues': [],
+                },
+                'inputDigest': 'shared-input-fixture',
+                'reportStale': false,
+                'availability': {
+                  'canGenerate': false,
+                  'credits': 0,
+                  'reasons': ['请由会员在 App 内同意当前健康 AI 分析说明', '没有可用的健康报告次数'],
+                },
+              });
+            case '$screen/me':
+              expect(request.headers['authorization'], 'Bearer $screenToken');
+              return reply({
+                'period': {
+                  'dates': ['2026-12-01'],
+                },
+                'series': [
+                  {
+                    'key': 'heart_rate',
+                    'metric': 'HEART_RATE',
+                    'unit': 'bpm',
+                    'points': [
+                      {'date': '2026-12-01', 'eligibleValue': 73},
+                    ],
+                  },
+                ],
+              });
+          }
+          fail('Unexpected route: ${request.url.path}');
+        }),
+      );
+      for (final days in ['7', '30']) {
+        final result = CardioView.fromJson(
+          await api.requestRing(
+            member,
+            'GET',
+            'cardiovascular/risk-age',
+            query: {'days': days, 'pressureKey': 'reference:fixture'},
+          ),
+        );
+        expect(result.risk.riskPercent, 1.97);
+        expect(result.risk.age, 42);
+        expect(result.canGenerate, isFalse);
+        expect(result.credits, 0);
+        expect(result.blocks, {'credits', 'consent'});
+        expect(result.trends.single.points, {'2026-12-01': 73});
+        expect(result.share, isEmpty);
+      }
+      expect(logins, 1);
+      expect(periods, ['7', '30']);
+    },
+  );
+
+  test(
+    'reference and analysis writes use the deployed dashboard contract',
+    () async {
+      final vault = MemorySessionVault();
+      await vault.writeSession(member);
+      final report = {'id': 'report-fixture', 'status': 'QUEUED'};
+      final api = GlobalSaydianApiClient(
+        vault,
+        client: MockClient((request) async {
+          switch (request.url.path) {
+            case '$ring/references':
+            case '$ring/reports':
+            case '$ring/reports/report-fixture':
+              return missingRingRoute(request);
+            case '$screen/login/session':
+              return reply({
+                'token': screenToken,
+                'expiresAt': '2099-01-01T00:00:00Z',
+              });
+            case '$screen/me/references':
+              expect(request.headers['authorization'], 'Bearer $screenToken');
+              expect(jsonDecode(request.body), {
+                'metric': 'BLOOD_PRESSURE',
+                'method': 'BLOOD_PRESSURE_MONITOR',
+                'context': 'RESTING',
+                'unit': 'mmHg',
+                'measuredAt': '2026-12-01T01:00:00.000Z',
+                'values': {'systolic': 112, 'diastolic': 74},
+                'requestKey': 'reference-fixture',
+              });
+              return reply({'id': 'pressure-fixture'});
+            case '$screen/me/cardiovascular/reports':
+              expect(request.headers['authorization'], 'Bearer $screenToken');
+              expect(jsonDecode(request.body), {
+                'days': 90,
+                'inputDigest': 'same-report-evidence',
+                'requestKey': 'report-request-fixture',
+              });
+              return reply(report);
+            case '$screen/me/cardiovascular/reports/report-fixture':
+              expect(request.method, 'GET');
+              expect(request.headers['authorization'], 'Bearer $screenToken');
+              return reply(report);
+          }
+          fail('Unexpected route: ${request.url.path}');
+        }),
+      );
+      expect(
+        await api.requestRing(
+          member,
+          'POST',
+          'cardiovascular/references',
+          data: {
+            'measuredAt': '2026-12-01T01:00:00.000Z',
+            'restingConfirmed': true,
+            'values': {'systolic': 112, 'diastolic': 74},
+            'requestKey': 'reference-fixture',
+          },
+        ),
+        {'id': 'pressure-fixture'},
+      );
+      expect(
+        await api.requestRing(
+          member,
+          'POST',
+          'cardiovascular/reports',
+          data: {
+            'days': 90,
+            'inputDigest': 'same-report-evidence',
+            'requestKey': 'report-request-fixture',
+          },
+        ),
+        report,
+      );
+      expect(
+        await api.requestRing(
+          member,
+          'GET',
+          'cardiovascular/reports/report-fixture',
+        ),
+        report,
+      );
+    },
+  );
+
+  test(
+    'an explicit product restriction does not open a dashboard session',
+    () async {
+      final vault = MemorySessionVault();
+      await vault.writeSession(member);
+      final api = GlobalSaydianApiClient(
+        vault,
+        client: MockClient((request) async {
+          expect(request.url.path, '$ring/risk-age');
+          return http.Response(
+            jsonEncode({
+              'code': 404,
+              'errorKey': 'ring_cardiovascular_disabled',
+              'message': 'Say Ring 心血管报告未开放',
+            }),
+            404,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }),
+      );
+      await expectLater(
+        api.requestRing(member, 'GET', 'cardiovascular/risk-age'),
+        throwsA(
+          isA<ApiException>().having(
+            (e) => e.code,
+            'code',
+            'ring_cardiovascular_disabled',
+          ),
+        ),
+      );
+    },
+  );
+
+  test(
+    'account change during dashboard exchange discards the scoped credential',
+    () async {
+      final vault = MemorySessionVault();
+      await vault.writeSession(member);
+      final reached = Completer<void>();
+      final finish = Completer<http.Response>();
+      final api = GlobalSaydianApiClient(
+        vault,
+        client: MockClient((request) async {
+          if (request.url.path == '$ring/risk-age') {
+            return missingRingRoute(request);
+          }
+          expect(request.url.path, '$screen/login/session');
+          reached.complete();
+          return finish.future;
+        }),
+      );
+      final reading = api.requestRing(member, 'GET', 'cardiovascular/risk-age');
+      final rejected = expectLater(reading, throwsA(isA<ApiException>()));
+      await reached.future;
+      await vault.writeSession(
+        member.copyWith(memberId: 'other-member', accessToken: 'other-token'),
+      );
+      finish.complete(
+        reply({'token': screenToken, 'expiresAt': '2099-01-01T00:00:00Z'}),
+      );
+      await rejected;
+    },
+  );
+
   for (final responses in [false, true]) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
@@ -1020,7 +1293,7 @@ void main() {
         expect(find.byKey(const Key('cardio-heart-age')), findsOneWidget);
         final risk = find.byKey(const Key('cardio-risk-percent'));
         await tester.scrollUntilVisible(risk.hitTestable(), 160);
-        expect(tester.widget<Text>(risk).data, '0.5%');
+        expect(tester.widget<Text>(risk).data, '0.50%');
         final days = find.byKey(const ValueKey('cardio-days-30'));
         await tester.scrollUntilVisible(days.hitTestable(), 185);
         await tester.tap(days);
