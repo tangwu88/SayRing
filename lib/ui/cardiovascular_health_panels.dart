@@ -969,47 +969,72 @@ class _CardioSharePanel extends StatelessWidget {
       if (insight.any((text) => text.trim().isNotEmpty))
         ringText(context, 'AI 解读', 'AI insight'),
     ];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (fields.isNotEmpty)
-            Text(
-              ringText(
-                context,
-                '${fields.join('、')} · 持链接可见 7 天',
-                '${fields.join(', ')} · Anyone with the link can view for 7 days',
-              ),
-            ),
-          if (note.isNotEmpty)
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text(note)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+    final canShare = fields.isNotEmpty;
+    final detail = canShare
+        ? ringText(
+            context,
+            '${fields.join('、')} · 持链接可见 7 天',
+            '${fields.join(', ')} · Anyone with the link can view for 7 days',
+          )
+        : view.risk.ready || (!view.stale && view.report?.ready == true)
+        ? ringText(
+            context,
+            '这份报告暂时无法分享',
+            'Sharing is currently unavailable for this report.',
+          )
+        : ringText(
+            context,
+            '有评估结果或 AI 解读后即可分享',
+            'You can share once an estimate or AI insight is ready.',
+          );
+    return Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Builder(
-                builder: (anchor) => FilledButton.icon(
-                  key: const Key('cardio-share-report'),
-                  onPressed: busy ? null : () => onShare(anchor),
-                  icon: const Icon(Icons.ios_share_rounded),
-                  label: Text(
-                    ringText(context, '分享给亲友', 'Share with loved ones'),
+              Row(
+                children: [
+                  Expanded(
+                    child: Builder(
+                      builder: (anchor) => FilledButton.icon(
+                        key: const Key('cardio-share-report'),
+                        onPressed: busy || !canShare
+                            ? null
+                            : () => onShare(anchor),
+                        icon: const Icon(Icons.ios_share_rounded),
+                        label: Text(ringText(context, '分享给亲友', 'Share report')),
+                      ),
+                    ),
                   ),
-                ),
+                  if (canShare) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: note.isEmpty
+                          ? ringText(context, '加留言', 'Add a note')
+                          : ringText(context, '修改留言', 'Edit note'),
+                      onPressed: busy ? null : onNote,
+                      icon: Icon(
+                        note.isEmpty
+                            ? Icons.edit_note_outlined
+                            : Icons.edit_note_rounded,
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              TextButton(
-                onPressed: busy ? null : onNote,
-                child: Text(
-                  note.isEmpty
-                      ? ringText(context, '加留言', 'Add a note')
-                      : ringText(context, '修改留言', 'Edit note'),
-                ),
+              const SizedBox(height: 4),
+              Text(
+                detail,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }

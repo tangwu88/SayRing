@@ -299,7 +299,8 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
   bool _loading = true, _busy = false, _sharing = false, _offline = false;
   bool _pollPaused = false, _profileIncomplete = false;
   Timer? _timer;
-  String? _jobDigest, _jobKey, _shareRetryKey, _shareToken;
+  String? _jobDigest, _jobKey, _shareToken;
+  (String, int, CardioSelection, String?, String)? _shareRetryKey;
   String _note = '';
   bool get _active => mounted && _owner == _controller.ringExperienceOwner;
 
@@ -506,7 +507,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
     final reportId = !view.stale && view.report?.ready == true
         ? view.report!.id
         : null;
-    final fingerprint = '${view.digest}:$reportId:$_note';
+    final fingerprint = (view.digest, _days, _selection, reportId, _note);
     if (_shareRetryKey != fingerprint) {
       _shareRetryKey = fingerprint;
       _shareToken = newRingShareToken();
@@ -515,7 +516,10 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
     setState(() => _sharing = true);
     Uri? link;
     bool canPresent() =>
-        _active && anchor.mounted && ModalRoute.isCurrentOf(anchor) != false;
+        _active &&
+        _controller.ringSharingEnabled &&
+        anchor.mounted &&
+        ModalRoute.isCurrentOf(anchor) != false;
     try {
       await _controller.cardiovascularRequest(
         'POST',
@@ -529,6 +533,8 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
         },
       );
       if (!mounted || !anchor.mounted || !canPresent()) return;
+      _shareRetryKey = null;
+      _shareToken = null;
       link = RingLink.url('share', token);
       await ringSystemShare(anchor, link, subject: cardiovascularTitle(anchor));
     } catch (error) {
@@ -573,7 +579,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
     if (!_active) return const SizedBox.shrink();
     final view = _view;
     final tapLocked = _loading || _busy || _sharing;
-    return RefreshIndicator(
+    final report = RefreshIndicator(
       onRefresh: () async {
         if (!tapLocked) await _load();
       },
@@ -614,16 +620,6 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
               onGenerate: () => _generate(view),
               onWithdraw: _withdrawAnalysisConsent,
             ),
-            if (_controller.ringSharingEnabled && view.share.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              _CardioSharePanel(
-                view: view,
-                busy: tapLocked,
-                note: _note,
-                onNote: _addNote,
-                onShare: (anchor) => _share(anchor, view),
-              ),
-            ],
           ] else if (_loading) ...[
             LinearProgressIndicator(
               semanticsLabel: ringText(
@@ -695,6 +691,19 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
           ),
         ],
       ),
+    );
+    if (view == null || !_controller.ringSharingEnabled) return report;
+    return Column(
+      children: [
+        Expanded(child: report),
+        _CardioSharePanel(
+          view: view,
+          busy: tapLocked,
+          note: _note,
+          onNote: _addNote,
+          onShare: (anchor) => _share(anchor, view),
+        ),
+      ],
     );
   }
 

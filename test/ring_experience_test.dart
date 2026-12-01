@@ -1301,6 +1301,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final share = find.byKey(const Key('cardio-share-report'));
+        expect(share.hitTestable(), findsOneWidget);
         expect(find.byKey(const Key('cardio-heart-age')), findsOneWidget);
         expect(find.byKey(const Key('cardio-age-ruler')), findsOneWidget);
         final risk = find.byKey(const Key('cardio-risk-percent'));
@@ -1396,8 +1398,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final share = find.byKey(const Key('cardio-share-report'));
-        await tester.scrollUntilVisible(share.hitTestable(), 180);
+        expect(share.hitTestable(), findsOneWidget);
         await tester.tap(share);
         await tester.pumpAndSettle();
         expect(api.sent, containsPair('reportId', 'report-fixture'));
