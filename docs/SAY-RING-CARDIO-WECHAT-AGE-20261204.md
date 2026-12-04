@@ -29,3 +29,7 @@
 本机正式包：E:/SayRing-cardio-wechat-age-20261204/SayRing-1.0.16-1345-release.apk，76,667,192字节；SHA256=4d566d73430ef2ee480835cf0d778d345aaf1ce45796ca86fe9265680e754abf。package=cn.saydian.ring、versionName=1.0.16、versionCode=1345、非debug；证书SHA256=81f35cc98e023821425fefaa0aa8dc998283baabc161b5f9f5ec1295ee8ce5de，JPush production及ARMv7/64门禁通过；临时key.properties已删除。43个ELF中原ARMv7 libDspConfig/libEcgAnaly仍为4KB对齐的既有限制，未宣称所有商店16KB验收。构建产物/工作簿/私钥未入Git。
 
 服务端实现ee2c421通过PR80完整CI，隔离health-screen真实PG新用例及授权/收费/分享流程通过，已合入main=d300d5ec51ba54a2a578e15ba1b915a8a95c35f2，线上部署另核对。无schema迁移、账户/绑定/测量数据清理及生产开关改变。此轮未更改真实会员年龄、未生成真实健康报告或替用户发送微信；手机当前版本未由本轮覆盖安装。Windows无Xcode，iOS二进制与本轮真机微信实际发送尚未验收，共享Dart页面和iOS系统分享路径已覆盖自动化回归。
+
+## 服务端上线回执
+
+2026-12-04晚，原CN自动发布因镜像慢速拉取达到60分钟上限；未跳过任何源码/实库门禁。用户批准同版恢复，直接终止命令被工具审批拦截而未执行；采用原有自然超时及已核验原始镜像导入流程完成恢复。Export47318181081导入成功，Deploy production47331347122的resolve/deploy均success。最终/health/ready与/global/health/ready均为d300d5ec51ba54a2a578e15ba1b915a8a95c35f2，公开分享页已实际返回risk30yPercent与30年期限说明。无真实报告/分享写入，不替用户发送微信，没有改会员年龄或病史、没有删除健康历史。App源码15aea1b和本次APK1345对应代码未再改变，本追加仅记录线上回执，不重编。手机尚未安装1345；iOS二进制及真人微信发送仍待验收。
