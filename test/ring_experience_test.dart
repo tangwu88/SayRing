@@ -41,6 +41,9 @@ import 'package:saydian_app/ui/app_theme.dart';
 class _OfflineRingApi extends Fake implements SaydianApi, GlobalAccountApi {}
 
 class _SharedCardioApi extends _ConnectedRingApi {
+  _SharedCardioApi({this.young = false, this.belowRange = false});
+  final bool young, belowRange;
+  final eligibility = <String?>[];
   final periods = <String?>[];
   Map<String, Object?>? sent;
 
@@ -69,6 +72,8 @@ class _SharedCardioApi extends _ConnectedRingApi {
       );
     }
     periods.add(query?['days']);
+    eligibility.add(query?['cancerHistory']);
+    final eligible = !young || query?['cancerHistory'] == 'false';
     final day = query?['days'] == '30' ? '2026-11-26' : '2026-11-27';
     final digest = 'cardio-fixture-$day';
     final pressure = {
@@ -79,12 +84,22 @@ class _SharedCardioApi extends _ConnectedRingApi {
       'diastolic': 80,
     };
     final risk = {
-      'status': 'READY',
+      'status': eligible
+          ? 'READY'
+          : query?['cancerHistory'] == 'true'
+          ? 'NOT_APPLICABLE'
+          : 'NEEDS_INPUT',
       'evaluatedOn': day,
-      'actualAge': 45,
-      'riskAge': {'kind': 'estimate', 'years': 46.8},
-      'risk10yPercent': .5,
-      'issues': [],
+      'actualAge': young ? 25 : 45,
+      'riskAge': young
+          ? null
+          : belowRange
+          ? {'kind': 'below_range'}
+          : {'kind': 'estimate', 'years': 46.8},
+      'risk10yPercent': young ? null : .5,
+      if (young) 'horizonYears': 30,
+      if (young) 'risk30yPercent': eligible ? 5.8751984278 : null,
+      'issues': eligible ? [] : ['cancer_history'],
       'pressure': pressure,
     };
     return {
@@ -133,10 +148,17 @@ class _SharedCardioApi extends _ConnectedRingApi {
         },
       },
       'shareCard': {
-        'age': 46.8,
-        'risk10yPercent': .5,
+        'age': young
+            ? null
+            : belowRange
+            ? '<30'
+            : 46.8,
+        'risk10yPercent': young ? null : .5,
+        if (young) 'risk30yPercent': eligible ? 5.8751984278 : null,
         'date': day,
-        'insight': {'zh': '我留意了自己的心率。', 'en': 'I tracked my heart rate.'},
+        'insight': young
+            ? null
+            : {'zh': '我留意了自己的心率。', 'en': 'I tracked my heart rate.'},
       },
     };
   }
@@ -296,6 +318,96 @@ class _MissingStepsStore extends MemoryHealthStore {
 }
 
 void main() {
+  for (final young in [true, false]) {
+    testWidgets(
+      young
+          ? 'young cardio requires explicit eligibility and displays 30-year risk'
+          : 'adult heart age below range remains an available result',
+      (tester) async {
+        FlutterSecureStorage.setMockInitialValues({});
+        final native = _recordNativeShares(tester);
+        final api = _SharedCardioApi(young: young, belowRange: !young)
+          ..availability.complete({'sharing': true});
+        final controller =
+            AppController(
+                MemorySessionVault(),
+                api,
+                MemoryHealthStore(),
+                _DisconnectedRing(),
+              )
+              ..session = Session(
+                accessToken: 'fixture',
+                refreshToken: '',
+                expiresAt: DateTime.utc(2099),
+                memberId: 'synthetic-cardio',
+                accountKey: 'global:synthetic-cardio',
+                displayName: 'Synthetic',
+              );
+        addTearDown(controller.dispose);
+        await controller.refreshRingCapabilities();
+        await tester.binding.setSurfaceSize(const Size(320, 720));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: CardiovascularHealthPage(controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (young) {
+          expect(find.byKey(const Key('cardio-risk-percent')), findsNothing);
+          await tester.scrollUntilVisible(
+            find.text('确认适用条件').hitTestable(),
+            120,
+          );
+          await tester.tap(find.text('确认适用条件'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('不清楚'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('不清楚'));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('cardio-risk-percent')), findsNothing);
+          await tester.tap(find.text('确认适用条件'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.text('否'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('否'));
+          await tester.pumpAndSettle();
+          expect(api.eligibility, [null, null, 'false']);
+          expect(find.text('30年长期风险评估'), findsOneWidget);
+          expect(find.text('10 年首次心血管事件风险'), findsNothing);
+          expect(find.byKey(const Key('cardio-heart-age')), findsNothing);
+          expect(
+            tester
+                .widget<Text>(find.byKey(const Key('cardio-risk-percent')))
+                .data,
+            '5.88%',
+          );
+          await tester.tap(find.byKey(const Key('cardio-share-report')));
+          await tester.pumpAndSettle();
+          expect(api.sent?['cancerHistory'], false);
+          expect(api.sent, isNot(contains('snapshot')));
+          expect(native.single.method, 'shareWechatWebpage');
+        } else {
+          expect(
+            tester.widget<Text>(find.byKey(const Key('cardio-heart-age'))).data,
+            '<30 岁',
+          );
+          expect(find.text('当前资料不适用此模型'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
   const ring = '/global/api/saydian-app/v2/ring/cardiovascular';
   const screen = '/global/api/saydian-app/v2/member-health-screen';
   final member = Session(
@@ -1261,7 +1373,7 @@ void main() {
     (TargetPlatform.android, 'zh'),
   ]) {
     testWidgets(
-      'shared cardio report and one-tap system sharing at 2x ($platform $language)',
+      'shared cardio report uses the existing platform sharing at 2x ($platform $language)',
       (tester) async {
         FlutterSecureStorage.setMockInitialValues({});
         final native = _recordNativeShares(tester);
@@ -1404,9 +1516,14 @@ void main() {
         expect(api.sent, containsPair('reportId', 'report-fixture'));
         expect(api.sent, isNot(contains('snapshot')));
         expect(api.sent, containsPair('days', 30));
-        expect(native.single.method, 'share');
         expect(
-          native.single.arguments['text'],
+          native.single.method,
+          platform == TargetPlatform.android ? 'shareWechatWebpage' : 'share',
+        );
+        expect(
+          native.single.arguments[platform == TargetPlatform.android
+              ? 'url'
+              : 'text'],
           RingLink.url('share', api.sent!['token'] as String).toString(),
         );
         expect(tester.takeException(), isNull);

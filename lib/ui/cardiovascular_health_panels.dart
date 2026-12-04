@@ -47,6 +47,7 @@ class _CardioRiskPanel extends StatelessWidget {
     required this.busy,
     required this.onBasics,
     required this.onQuestions,
+    required this.onYoungEligibility,
     required this.onReference,
     required this.onPressure,
   });
@@ -54,6 +55,7 @@ class _CardioRiskPanel extends StatelessWidget {
   final CardioView view;
   final bool busy, automaticPressure;
   final VoidCallback onBasics, onQuestions, onReference, onPressure;
+  final VoidCallback onYoungEligibility;
 
   @override
   Widget build(BuildContext context) {
@@ -69,6 +71,7 @@ class _CardioRiskPanel extends StatelessWidget {
         const SizedBox(height: 4),
         _CardioAssessmentActions(
           showModelAction: risk.ready,
+          longTerm: risk.longTerm,
           onDetails: busy ? null : () => _showDetails(context),
         ),
       ],
@@ -145,6 +148,13 @@ class _CardioRiskPanel extends StatelessWidget {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () => Navigator.pop(sheet, onQuestions),
               ),
+              if (view.risk.longTerm)
+                ListTile(
+                  title: Text(
+                    ringText(sheet, '长期风险适用条件', 'Long-term risk eligibility'),
+                  ),
+                  onTap: () => Navigator.pop(sheet, onYoungEligibility),
+                ),
             ],
           ),
         ),
@@ -164,7 +174,8 @@ class _CardioRiskPanel extends StatelessWidget {
     final unsupported =
         (risk.actualAge != null && issues.contains('age_not_supported')) ||
         (risk.status == 'NOT_APPLICABLE' &&
-            issues.contains('priorCvd') &&
+            (issues.contains('priorCvd') ||
+                issues.contains('cancer_history')) &&
             risk.actualAge != null);
     final (caption, label, action) = switch (issues) {
       _ when unsupported => (
@@ -184,6 +195,15 @@ class _CardioRiskPanel extends StatelessWidget {
         ),
         ringText(context, '完善基本资料', 'Complete my profile'),
         onBasics,
+      ),
+      _ when issues.contains('cancer_history') => (
+        ringText(
+          context,
+          '20～29岁使用30年长期风险模型，请补充本次评估适用条件。',
+          'Ages 20–29 use a 30-year model. Please confirm eligibility for this assessment.',
+        ),
+        ringText(context, '确认适用条件', 'Confirm eligibility'),
+        onYoungEligibility,
       ),
       _
           when issues.any(
@@ -223,9 +243,11 @@ class _CardioAssessmentActions extends StatefulWidget {
   const _CardioAssessmentActions({
     required this.showModelAction,
     required this.onDetails,
+    this.longTerm = false,
   });
 
   final bool showModelAction;
+  final bool longTerm;
   final VoidCallback? onDetails;
 
   @override
@@ -279,14 +301,22 @@ class _CardioAssessmentActionsState extends State<_CardioAssessmentActions> {
               padding: const EdgeInsets.symmetric(horizontal: 10),
             ),
             onPressed: () => launchUrl(
-              Uri.parse(_cardioSource),
+              Uri.parse(
+                widget.longTerm
+                    ? 'https://www.framinghamheartstudy.org/fhs-for-researchers/fhs-risk-functions/cardiovascular-disease-30-year-risk/'
+                    : _cardioSource,
+              ),
               mode: LaunchMode.externalApplication,
             ),
             child: Text(
               ringText(
                 context,
-                '根据美国 Framingham 模型计算，AI 模型解读趋势',
-                'U.S. Framingham model for risk, AI model for trends',
+                widget.longTerm
+                    ? '根据美国 Framingham 30年长期风险模型计算，AI 模型解读趋势'
+                    : '根据美国 Framingham 模型计算，AI 模型解读趋势',
+                widget.longTerm
+                    ? 'U.S. Framingham 30-year risk model, AI model for trends'
+                    : 'U.S. Framingham model for risk, AI model for trends',
               ),
               style: basisStyle,
             ),
@@ -316,6 +346,49 @@ class _CardioRiskResults extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    if (risk.longTerm) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _CardioHeading(
+            Icons.monitor_heart_outlined,
+            ringText(context, '30年长期风险评估', '30-year risk assessment'),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            ringText(
+              context,
+              '未来30年首次心血管事件风险',
+              '30-year risk of a first cardiovascular event',
+            ),
+            style: text.titleSmall,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            cardioRiskPercent(
+              risk.riskPercent!,
+              NumberFormat(
+                '0.00',
+                Localizations.localeOf(context).toLanguageTag(),
+              ).format,
+            ),
+            key: const Key('cardio-risk-percent'),
+            style: text.displaySmall?.copyWith(
+              color: SaydianColors.techBlue,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            ringText(
+              context,
+              '此结果为长期风险估算，不用于估算心血管年龄。',
+              'This is a long-term risk estimate; it does not estimate heart age.',
+            ),
+          ),
+        ],
+      );
+    }
     final numberStyle = text.displayLarge?.copyWith(
       color: SaydianColors.techBlue,
       fontSize: 38,
@@ -966,6 +1039,8 @@ class _CardioSharePanel extends StatelessWidget {
       if (card['age'] != null) ringText(context, '估算年龄', 'Estimated heart age'),
       if (card['risk10yPercent'] != null)
         ringText(context, '10 年风险', '10-year risk'),
+      if (card['risk30yPercent'] != null)
+        ringText(context, '30 年长期风险', '30-year risk'),
       if (insight.any((text) => text.trim().isNotEmpty))
         ringText(context, 'AI 解读', 'AI insight'),
     ];

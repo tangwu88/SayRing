@@ -6,13 +6,18 @@ extension RingExperienceController on AppController {
 
   Future<CardioView> loadCardiovascularHealth(
     int days,
-    CardioSelection selection,
-  ) async {
+    CardioSelection selection, {
+    bool? cancerHistory,
+  }) async {
     final result = await cardiovascularRequest(
       'GET',
       'risk-age',
       query: {
-        for (final entry in cardioPeriodInput(days, selection).entries)
+        for (final entry in cardioPeriodInput(
+          days,
+          selection,
+          cancerHistory: cancerHistory,
+        ).entries)
           entry.key: '${entry.value}',
       },
     );

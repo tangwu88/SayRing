@@ -23,25 +23,32 @@ class CardioRisk {
     : status = json['status'] as String,
       on = DateTime.parse(json['evaluatedOn'] as String),
       actualAge = json['actualAge'] as num?,
+      longTerm = json['horizonYears'] == 30,
       age = switch (ringMap(json['riskAge'])) {
         {'kind': 'estimate', 'years': final num years} => years,
         {'kind': 'below_range'} => '<30',
         {'kind': 'above_range'} => '>74',
         _ => null,
       },
-      riskPercent = json['risk10yPercent'] as num?,
+      riskPercent =
+          (json['horizonYears'] == 30
+                  ? json['risk30yPercent']
+                  : json['risk10yPercent'])
+              as num?,
       issues = (json['issues'] as List).whereType<String>().toSet(),
       pressure = json['pressure'] == null
           ? null
           : CardioPressure.fromJson(ringMap(json['pressure']));
 
   final String status;
+  final bool longTerm;
   final DateTime on;
   final num? actualAge, riskPercent;
   final Object? age;
   final Set<String> issues;
   final CardioPressure? pressure;
-  bool get ready => status == 'READY' && age != null && riskPercent != null;
+  bool get ready =>
+      status == 'READY' && (longTerm || age != null) && riskPercent != null;
 }
 
 class CardioTrend {
@@ -145,10 +152,15 @@ const CardioSelection defaultCardioSelection = (
   restingConfirmed: false,
 );
 
-Map<String, Object?> cardioPeriodInput(int days, CardioSelection selection) => {
+Map<String, Object?> cardioPeriodInput(
+  int days,
+  CardioSelection selection, {
+  bool? cancerHistory,
+}) => {
   'days': days,
   if (selection.key != null) 'pressureKey': selection.key,
   if (selection.restingConfirmed) 'restingConfirmed': true,
+  'cancerHistory': ?cancerHistory,
 };
 
 String cardioRiskPercent(num value, String Function(num) format) {

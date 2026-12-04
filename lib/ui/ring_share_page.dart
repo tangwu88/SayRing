@@ -57,6 +57,11 @@ const _labels = <String, (String, String, String)>{
     '',
   ),
   'cardioInsight': ('AI 解读摘选', 'AI insight', ''),
+  'risk30yPercent': (
+    '未来 30 年首次心血管事件风险',
+    '30-year risk of a first cardiovascular event',
+    '',
+  ),
 };
 
 String ringShareField(BuildContext context, String key) {
@@ -73,7 +78,7 @@ String ringShareValue(BuildContext context, String key, Object value) {
   if (key == 'heartAge') {
     return '${value is num ? concise.format(value) : value}${ringText(context, ' 岁', ' years')}';
   }
-  if (key == 'risk10yPercent' && value is num) {
+  if ((key == 'risk10yPercent' || key == 'risk30yPercent') && value is num) {
     return cardioRiskPercent(value, concise.format);
   }
   final unit = _labels[key]?.$3 ?? '';

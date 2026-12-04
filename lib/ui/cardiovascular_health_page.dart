@@ -132,8 +132,8 @@ class _CardiovascularHomeCardState extends State<CardiovascularHomeCard>
       final caption = risk?.ready == true
           ? ringText(
               context,
-              '估算心血管年龄 · ${_cardioDate(context, risk!.on)}',
-              'Estimated heart age · ${_cardioDate(context, risk.on)}',
+              '${risk!.longTerm ? '30年长期风险' : '估算心血管年龄'} · ${_cardioDate(context, risk.on)}',
+              '${risk.longTerm ? '30-year risk' : 'Estimated heart age'} · ${_cardioDate(context, risk.on)}',
             )
           : days > 0
           ? ringText(
@@ -190,7 +190,12 @@ class _CardiovascularHomeCardState extends State<CardiovascularHomeCard>
                       ),
                       if (risk?.ready == true)
                         Text(
-                          _cardioAge(context, risk!.age!),
+                          risk!.longTerm
+                              ? cardioRiskPercent(
+                                  risk.riskPercent!,
+                                  (value) => _cardioNumber(context, value),
+                                )
+                              : _cardioAge(context, risk.age!),
                           style: Theme.of(context).textTheme.titleLarge
                               ?.copyWith(
                                 color: _cardioInk,
@@ -302,6 +307,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
   String? _jobDigest, _jobKey, _shareToken;
   (String, int, CardioSelection, String?, String)? _shareRetryKey;
   String _note = '';
+  bool? _cancerHistory;
   bool get _active => mounted && _owner == _controller.ringExperienceOwner;
 
   @override
@@ -335,6 +341,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
       var result = await _controller.loadCardiovascularHealth(
         _days,
         _selection,
+        cancerHistory: _cancerHistory,
       );
       if (!_active || request != _request) return;
       if (result.risk.issues.contains('pressure_unavailable') &&
@@ -342,7 +349,11 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
         _selection = defaultCardioSelection;
         await _controller.saveCardioSelection(_selection);
         if (!_active || request != _request) return;
-        result = await _controller.loadCardiovascularHealth(_days, _selection);
+        result = await _controller.loadCardiovascularHealth(
+          _days,
+          _selection,
+          cancerHistory: _cancerHistory,
+        );
       }
       if (!_active || request != _request) return;
       setState(() {
@@ -444,7 +455,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
       'POST',
       'reports',
       data: {
-        ...cardioPeriodInput(_days, _selection),
+        ...cardioPeriodInput(_days, _selection, cancerHistory: _cancerHistory),
         'inputDigest': view.digest,
         'requestKey': _jobKey,
       },
@@ -525,7 +536,11 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
         'POST',
         'shares',
         data: {
-          ...cardioPeriodInput(_days, _selection),
+          ...cardioPeriodInput(
+            _days,
+            _selection,
+            cancerHistory: _cancerHistory,
+          ),
           'inputDigest': view.digest,
           'reportId': reportId,
           'token': token,
@@ -536,7 +551,19 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
       _shareRetryKey = null;
       _shareToken = null;
       link = RingLink.url('share', token);
-      await ringSystemShare(anchor, link, subject: cardiovascularTitle(anchor));
+      await ringShareLink(
+        anchor,
+        _controller,
+        link,
+        title: 'Say Ring · ${cardiovascularTitle(anchor)}',
+        description: ringText(
+          anchor,
+          '打开查看报告并回应',
+          'Open the report and send a reply',
+        ),
+        systemSubject: cardiovascularTitle(anchor),
+        canPresent: canPresent,
+      );
     } catch (error) {
       if (!mounted || !anchor.mounted || !canPresent()) return;
       if (link != null) {
@@ -595,6 +622,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
               busy: tapLocked,
               onBasics: _editBasics,
               onQuestions: _editQuestions,
+              onYoungEligibility: _confirmYoungEligibility,
               onReference: _editReference,
               onPressure: _pickPressure,
             ),
@@ -714,6 +742,49 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
     if (!_active || result == null) return;
     await _controller.cardiovascularRequest('POST', 'profile', data: result);
     if (_active) await _load();
+  });
+
+  Future<void> _confirmYoungEligibility() => _run(() async {
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(
+          ringText(dialog, '长期风险评估适用条件', 'Long-term risk eligibility'),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                ringText(
+                  dialog,
+                  '目前是否已被确诊癌症？此模型面向未患心血管疾病和癌症的人群。仅用于本次评估；不清楚时不输出风险。',
+                  'Have you been diagnosed with cancer? This model is for people without cardiovascular disease or cancer. This answer is only used for this assessment; unknown eligibility does not produce an estimate.',
+                ),
+              ),
+              for (final (key, zh, en) in [
+                ('yes', '是', 'Yes'),
+                ('no', '否', 'No'),
+                ('unknown', '不清楚', 'Not sure'),
+              ])
+                TextButton(
+                  onPressed: () => Navigator.pop(dialog, key),
+                  child: Text(ringText(dialog, zh, en)),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(ringText(dialog, '取消', 'Cancel')),
+          ),
+        ],
+      ),
+    );
+    if (!_active || value == null) return;
+    setState(() => _cancerHistory = value == 'unknown' ? null : value == 'yes');
+    await _load();
   });
 
   Future<void> _editQuestions() => _run(() async {
