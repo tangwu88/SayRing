@@ -52,6 +52,54 @@ void main() {
   );
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     test(
+      '$platform W8 and W9 select, sync and restore through the owning SDK',
+      () async {
+        debugDefaultTargetPlatformOverride = platform;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        const candidates = [
+          DeviceInfo(id: 'one', name: 'W8-ultra 3B24'),
+          DeviceInfo(id: 'two', name: 'SD-Watch-W9S'),
+        ];
+        final yuc = _FakeBridge(candidates);
+        final vep = _FakeBridge(candidates);
+        final store = _MemoryBindingStore()..binding = null;
+        final bridge =
+            createProductionWearableBridge(
+                  veepoo: vep,
+                  yucheng: yuc,
+                  coolwear: _FakeBridge(candidates),
+                  urion: _FakeBridge(candidates),
+                  qring: _FakeBridge(candidates),
+                  preferenceStore: store,
+                )
+                as RoutedWearableBridge;
+        addTearDown(bridge.dispose);
+        await bridge.setRecoveryContext(ownerKey: 'fixture', profile: _profile);
+        final found = await bridge.scanDevices();
+        expect(
+          found.map((d) => d.id),
+          unorderedEquals(['yucheng:one', 'veepoo:two']),
+        );
+        expect(found.every((d) => d.isWatch), isTrue);
+        for (final device in found) {
+          await bridge.connect(device.id, profile: _profile);
+          final records = await bridge.syncHealthData();
+          expect(records.single.deviceId, device.id);
+          expect(records.single.sourceModel, device.name);
+          expect(records.single.sourceVendor, device.sdkSource.name);
+          expect(records.single.sourceDeviceCategory, 'watch');
+          expect(store.binding?.ownerKey, 'fixture');
+          await bridge.disconnect();
+          expect(
+            (await bridge.restoreConnection(profile: _profile))?.id,
+            device.id,
+          );
+        }
+        expect(yuc.connectCalls, ['one', 'one']);
+        expect(vep.connectCalls, ['two', 'two']);
+      },
+    );
+    test(
       '$platform QRing uses its supported native connection details API',
       () async {
         debugDefaultTargetPlatformOverride = platform;
@@ -103,7 +151,7 @@ void main() {
     );
   }
   test(
-    'iOS excludes legacy SDKs and preserves an unsupported saved binding',
+    'iOS scans both watch SDKs while preserving unsupported legacy bindings',
     () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -135,8 +183,8 @@ void main() {
         devices.map((device) => device.name),
         unorderedEquals(['HR01', 'R21']),
       );
-      expect(veepoo.scanCalls, 0);
-      expect(yucheng.scanCalls, 0);
+      expect(veepoo.scanCalls, 1);
+      expect(yucheng.scanCalls, 1);
       expect((await bridge.readRememberedDevice())?.name, 'V Ring');
       expect(await bridge.canAutomaticallyRecoverRememberedDevice(), isFalse);
       final unsupported = throwsA(
@@ -285,7 +333,21 @@ class _FakeBridge implements WearableBridge {
   Future<DeviceCapabilities> getCapabilities() async =>
       const DeviceCapabilities(metrics: {});
   @override
-  Future<List<HealthRecord>> syncHealthData({String? cursor}) async => [];
+  Future<List<HealthRecord>> syncHealthData({String? cursor}) async => [
+    HealthRecord(
+      id: 'activity',
+      deviceId: connectCalls.last,
+      metric: HealthMetric.steps,
+      values: const {'value': 42},
+      unit: 'steps',
+      measuredAt: DateTime.utc(2026, 12, 1),
+      timezone: '+00:00',
+      firmwareVersion: '',
+      quality: 'unknown',
+      source: MeasurementSource.wearable,
+      rawVersion: 1,
+    ),
+  ];
   @override
   Future<void> startMeasurement(HealthMetric metric) async {}
   @override

@@ -15,7 +15,8 @@ List<HealthRecord> ringPreferredHealthRecords(
     groups.putIfAbsent(key, () => <HealthRecord>[]).add(record);
   }
   for (final group in groups.values) {
-    final selectedWatch = preferredDeviceId?.startsWith('urion:') == true
+    final selectedWatch =
+        preferredDeviceId != null && preferredDeviceId.isNotEmpty
         ? _usableCategory(group, 'watch')
               .where(
                 (r) =>

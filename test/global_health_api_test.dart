@@ -124,6 +124,32 @@ void main() {
     },
   );
 
+  for (final vendor in ['yucheng', 'veepoo']) {
+    test('$vendor keeps the watch source on upload', () async {
+      Map? source;
+      final api = GlobalSaydianApiClient(
+        MemorySessionVault()..session = _session(),
+        client: MockClient((request) async {
+          source =
+              (jsonDecode(request.body)['records'] as List).single['source']
+                  as Map;
+          return _ok({
+            'acceptedIds': ['watch'],
+            'rejected': [],
+            'nextCursor': null,
+          });
+        }),
+      );
+      final record = _record(
+        'watch',
+        deviceId: '$vendor:fixture',
+      ).copyWith(sourceVendor: vendor, sourceDeviceCategory: 'watch');
+      await api.uploadHealthBatch(SyncBatch(cursor: null, records: [record]));
+      expect(source?['deviceCategory'], 'watch');
+      expect(source?['vendor'], vendor);
+    });
+  }
+
   setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.android);
   tearDown(() => debugDefaultTargetPlatformOverride = null);
 

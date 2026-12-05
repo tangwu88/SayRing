@@ -8,6 +8,39 @@ import 'package:saydian_app/services/yucheng_product_client.dart';
 import 'package:saydian_app/services/yucheng_wearable_bridge.dart';
 
 void main() {
+  test('iOS W8 reads only activity and sleep from the SDK', () async {
+    final client = _FakeYuchengClient(
+      modelName: 'W8 Plus',
+      scannedName: 'W8 Plus 549D',
+    );
+    final bridge = YuchengWearableBridge(
+      client: client,
+      activitySleepOnly: true,
+      initialHealthSettleDelay: Duration.zero,
+      savedDeviceStore: _MemoryYuchengSavedDeviceStore(),
+    );
+    await bridge.scanDevices();
+    await bridge.connect('YC-01', profile: _profile);
+    final caps = await bridge.getCapabilities();
+    expect(caps.metrics, {
+      HealthMetric.steps,
+      HealthMetric.distance,
+      HealthMetric.calories,
+      HealthMetric.sleep,
+    });
+    expect(caps.manualMetrics, isEmpty);
+    await bridge.syncHealthData();
+    expect(client.healthCalls, [
+      YuchengHealthDataType.step,
+      YuchengHealthDataType.sleep,
+    ]);
+    await expectLater(
+      bridge.startMeasurement(HealthMetric.heartRate),
+      throwsA(isA<PlatformException>()),
+    );
+    await bridge.disconnect();
+  });
+
   test('keeps vendor auto reconnect from hiding a bound W8', () async {
     final client = _FakeYuchengClient(modelName: 'W8 Ultra');
     final bridge = YuchengWearableBridge(
@@ -626,6 +659,7 @@ class _FakeYuchengClient implements YuchengProductClient {
   int basicInfoCalls = 0;
   int findDeviceCalls = 0;
   final List<(int, int)> sportCalls = [];
+  final List<int> healthCalls = [];
   final List<String> savedConnectCalls = [];
   final _events = StreamController<Map<String, Object?>>.broadcast();
   @override
@@ -707,8 +741,10 @@ class _FakeYuchengClient implements YuchengProductClient {
   Future<YuchengOperationResult<void>> setStepGoal(int steps) async =>
       const YuchengOperationResult(0, null);
   @override
-  Future<YuchengOperationResult<List<Map<String, Object?>>>> health(int type) =>
-      healthResult ?? Future.value(const YuchengOperationResult(0, []));
+  Future<YuchengOperationResult<List<Map<String, Object?>>>> health(int type) {
+    healthCalls.add(type);
+    return healthResult ?? Future.value(const YuchengOperationResult(0, []));
+  }
 
   void emit(Map<String, Object?> event) => _events.add(event);
   @override

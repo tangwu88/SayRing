@@ -469,8 +469,10 @@ class DeviceInfo {
       RegExp(r'[^A-Z0-9]'),
       '',
     );
-    if (normalized.contains('W9S')) return 'SD-Watch-W9S';
-    if (normalized.contains('W9')) return 'SD-Watch-W9';
+    if (normalized == 'SDWATCHW9S' || normalized == 'W9S') {
+      return 'SD-Watch-W9S';
+    }
+    if (normalized == 'SDWATCHW9' || normalized == 'W9') return 'SD-Watch-W9';
     return cleaned.isEmpty ? 'Say Ring device' : cleaned;
   }
 
@@ -488,6 +490,10 @@ class DeviceInfo {
   };
 
   WearableSdkSource get sdkSource => WearableSdkSource.fromDeviceId(id);
+
+  bool get isWatch =>
+      sdkSource == WearableSdkSource.urion ||
+      WearableSdkSource.watchFamilyForName(name) == sdkSource;
 
   String get nativeId {
     final source = sdkSource;
@@ -579,6 +585,20 @@ enum WearableSdkSource {
 
   final String shortLabel;
   final String fullLabel;
+
+  // The advertised model selects an SDK candidate; capabilities come from its handshake.
+  static final _watchModel = RegExp(
+    r'^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?'
+    r'((?:YC[ _-]+)?W8(?:[ _-]*(?:S|PLUS|PRO(?:[ _-]*MAX)?|ULTRA(?:[ _-]*R)?))?|W9(?:[ _-]*S)?)'
+    r'(?:[ _-]+[0-9A-F]{4})?$',
+    caseSensitive: false,
+  );
+
+  static WearableSdkSource? watchFamilyForName(String name) {
+    final match = _watchModel.firstMatch(name.trim());
+    if (match == null) return null;
+    return match.group(1)!.toUpperCase().contains('W8') ? yucheng : veepoo;
+  }
 
   static WearableSdkSource fromDeviceId(String deviceId) {
     final normalized = deviceId.trim().toLowerCase();

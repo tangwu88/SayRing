@@ -1145,9 +1145,6 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    // QRing and CoolWear own this iOS release's activity/sleep transports.
-    // Do not initialize the inherited watch SDK or its saved connection state.
-    wearableAdapter = UnconfiguredWearableAdapter()
     registerWechatIfConfigured()
     // Start the engine before UIScene creates FlutterViewController; this avoids
     // the iOS 26 ProMotion implicit-engine VSync startup race.
@@ -1685,6 +1682,18 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
       saveGalleryImage(call.arguments as? [String: Any], result: result)
       return
     }
+    // Open Veepoo on W9 discovery. Launch and passive calls must not claim an SDK-cached watch.
+    if wearableAdapter == nil && call.method == "scanDevices" {
+      #if canImport(VeepooBleSDK) && !targetEnvironment(simulator)
+      wearableAdapter = VeepooWearableAdapter(events: wearableStreamHandler)
+      #else
+      wearableAdapter = UnconfiguredWearableAdapter()
+      #endif
+    }
+    if wearableAdapter == nil && ["stopScan", "getDeviceDetails", "disconnect"].contains(call.method) {
+      result(nil)
+      return
+    }
     guard let adapter = wearableAdapter else {
       result(FlutterError(code: "SDK_NOT_CONFIGURED", message: "设备连接服务暂时无法使用", details: nil))
       return
@@ -1929,13 +1938,13 @@ private final class VeepooWearableAdapter: WearableAdapter {
   private weak var events: WearableStreamHandler?
   private var scanned: [String: VPPeripheralModel] = [:]
   private var connected: VPPeripheralModel?
+  private var connectionAttempt: UInt = 0
   private var connectedRouteID: String?
   private var scanResult: FlutterResult?
   private var scanStartWorkItem: DispatchWorkItem?
   private var scanTimeout: DispatchWorkItem?
   private var userScanInProgress = false
   private var connectResult: FlutterResult?
-  private var awaitingAutomaticReconnect = false
   private var userProfile: [String: Any] = [:]
   private var autoMeasureModels: [String: VPAutoMonitTestModel] = [:]
   private var activeSportMode: String?
@@ -1988,7 +1997,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
     // while they are still connectable at close range.
     manager.rrisLimit = -100
     manager.manufacturerIDFilter = false
-    manager.automaticConnection = true
+    manager.automaticConnection = false
     manager.is24HourFormat = true
     manager.peripheralManage.vpbtConnectStateChangeBlock = { [weak self] state, btOpen, mediaOpen in
       guard let self else { return }
@@ -2015,22 +2024,20 @@ private final class VeepooWearableAdapter: WearableAdapter {
         } else if state == .connectStateConnect {
           self.emit("state", ["value": "authenticating"])
         } else if state == .connectStateVerifyPasswordSuccess {
-          if self.explicitDisconnectGate.isInFlight {
-            self.manager.automaticConnection = false
-            self.manager.veepooSDKDisconnectDevice()
+          guard !self.explicitDisconnectGate.isInFlight,
+                self.connectResult != nil,
+                let expected = self.connectedRouteID,
+                let device = self.manager.peripheralModel,
+                Self.routeIdentifier(device) == expected else {
+            // Ignore duplicate callbacks for the already verified target. Never send
+            // the member profile to an unsolicited or previously cached peripheral.
+            if !self.deviceSessionReady || self.manager.peripheralModel.map(Self.routeIdentifier) != self.connectedRouteID {
+              self.manager.veepooSDKDisconnectDevice()
+            }
             return
           }
-          self.connected = self.manager.peripheralModel
-          if let routeID = self.connectedRouteID ?? self.connected.map(Self.routeIdentifier) {
-            self.connectedRouteID = routeID
-            self.ensureWatchFaceSession(routeID: routeID)
-          }
-          // Veepoo may finish its SDK-managed reconnect before Flutter asks to
-          // restore the saved device. Treat that verified session as recovery
-          // so callbacks and operation gates are initialized after cold start.
-          if self.connectResult == nil {
-            self.awaitingAutomaticReconnect = true
-          }
+          self.connected = device
+          self.ensureWatchFaceSession(routeID: expected)
           self.deviceSessionReady = false
           self.synchronizePersonalInformation()
         } else if state == .connectStateDisConnect {
@@ -2039,7 +2046,6 @@ private final class VeepooWearableAdapter: WearableAdapter {
             return
           }
           if self.userScanInProgress {
-            self.awaitingAutomaticReconnect = false
             self.deviceSessionReady = false
             self.resetBatterySession(cancelDeferredOperation: true)
             self.cancelHealthSync(
@@ -2056,7 +2062,6 @@ private final class VeepooWearableAdapter: WearableAdapter {
             self.manager.peripheralManage.deviceTestOffStoreECGDidFinishBlock = nil
             return
           }
-          self.awaitingAutomaticReconnect = self.connectResult == nil
           self.deviceSessionReady = false
           self.resetBatterySession(cancelDeferredOperation: true)
           self.cancelHealthSync(
@@ -2106,7 +2111,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
           let model
         else { return }
         let routeID = Self.routeIdentifier(model)
-        guard !routeID.isEmpty else { return }
+        guard !routeID.isEmpty, Self.isW9(model.deviceName) else { return }
         self.scanned[routeID] = model
       }
       self.scanTimeout?.cancel()
@@ -2159,12 +2164,16 @@ private final class VeepooWearableAdapter: WearableAdapter {
     profile: [String: Any],
     result: @escaping FlutterResult
   ) {
-    guard let model = scanned[deviceID] else {
+    guard connectResult == nil && !explicitDisconnectGate.isInFlight else {
+      result(FlutterError(code: "DEVICE_BUSY", message: "正在处理连接，请稍后重试", details: nil))
+      return
+    }
+    guard let model = scanned[deviceID], Self.isW9(model.deviceName) else {
       result(FlutterError(code: "DEVICE_NOT_FOUND", message: "设备已离开扫描范围，请重新扫描", details: nil))
       return
     }
     userScanInProgress = false
-    manager.automaticConnection = true
+    manager.automaticConnection = false
     deviceSessionReady = false
     resetBatterySession(cancelDeferredOperation: true)
     beginWatchFaceSession(routeID: deviceID)
@@ -2176,6 +2185,8 @@ private final class VeepooWearableAdapter: WearableAdapter {
     measurementGeneration &+= 1
     ecgLiveSignalCount = 0
     watchFaceTransferGate.reset()
+    connectionAttempt &+= 1
+    let attempt = connectionAttempt
     connectResult = result
     userProfile = profile
     connected = model
@@ -2183,7 +2194,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
     emit("state", ["value": "connecting"])
     manager.veepooSDKStopScanDevice()
     manager.veepooSDKConnectDevice(model) { [weak self] state in
-      guard let self else { return }
+      guard let self, self.connectionAttempt == attempt, self.connectedRouteID == deviceID else { return }
       if state == .BleConnectFailed || state == .BleConnectTimeout || state == .BleConfirmTimeout {
         self.failConnect("CONNECT_FAILED", "设备连接失败或超时")
       }
@@ -2191,8 +2202,9 @@ private final class VeepooWearableAdapter: WearableAdapter {
   }
 
   private func synchronizePersonalInformation() {
-    guard connectResult != nil || awaitingAutomaticReconnect,
-          let device = connected else { return }
+    guard connectResult != nil, let device = connected,
+          let expected = connectedRouteID, Self.routeIdentifier(device) == expected else { return }
+    let attempt = connectionAttempt
     emit("state", ["value": "syncing"])
     manager.peripheralManage.veepooSDKSynchronousPersonalInformation(
       withStature: UInt(clamping: profileInt("heightCm", fallback: 175)),
@@ -2201,7 +2213,9 @@ private final class VeepooWearableAdapter: WearableAdapter {
       sex: UInt(clamping: profileInt("gender", fallback: 1)),
       targetStep: UInt(clamping: profileInt("targetSteps", fallback: 8000))
     ) { [weak self] status in
-      guard let self else { return }
+      guard let self, self.connectionAttempt == attempt, self.connectResult != nil,
+            self.connectedRouteID == expected, !self.explicitDisconnectGate.isInFlight,
+            self.manager.peripheralModel.map(Self.routeIdentifier) == expected else { return }
       if status == 1 {
         self.deviceSessionReady = true
         self.registerDeviceDataCallbacks()
@@ -2212,14 +2226,10 @@ private final class VeepooWearableAdapter: WearableAdapter {
           self.connectResult = nil
           self.emit("state", ["value": "ready"])
           callback(nil)
-        } else if self.awaitingAutomaticReconnect {
-          self.awaitingAutomaticReconnect = false
-          self.emit("reconnected", details)
         }
         self.scheduleBatteryRefresh(force: true, delay: 1)
       } else {
         self.deviceSessionReady = false
-        self.awaitingAutomaticReconnect = false
         self.emit("error", ["code": "PERSON_SYNC_FAILED", "message": "个人信息同步失败"])
         if let callback = self.connectResult {
           self.connectResult = nil
@@ -2242,6 +2252,11 @@ private final class VeepooWearableAdapter: WearableAdapter {
     guard let generation = explicitDisconnectGate.begin() else {
       result(FlutterError(code: "DEVICE_BUSY", message: "戒指正在断开连接，请稍后重试", details: nil))
       return
+    }
+    connectionAttempt &+= 1
+    if let pending = connectResult {
+      connectResult = nil
+      pending(FlutterError(code: "CONNECTION_CANCELLED", message: "连接已取消", details: nil))
     }
     explicitDisconnectGeneration = generation
     explicitDisconnectResult = result
@@ -2271,7 +2286,6 @@ private final class VeepooWearableAdapter: WearableAdapter {
     explicitDisconnectTimeout?.cancel()
     explicitDisconnectTimeout = nil
     explicitDisconnectGeneration = nil
-    awaitingAutomaticReconnect = false
     deviceSessionReady = false
     resetBatterySession(cancelDeferredOperation: true)
     cancelHealthSync(
@@ -3721,6 +3735,12 @@ private final class VeepooWearableAdapter: WearableAdapter {
     device.peripheral.identifier.uuidString
   }
 
+  private static func isW9(_ rawName: String?) -> Bool {
+    let name = displayName(rawName)
+    return name.range(of: #"^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?W9(?:[ _-]*S)?(?:[ _-]+[0-9A-F]{4})?$"#,
+                      options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
   private static func displayName(_ rawName: String?) -> String {
     let withoutControls = (rawName ?? "")
       .components(separatedBy: .controlCharacters)
@@ -3737,8 +3757,8 @@ private final class VeepooWearableAdapter: WearableAdapter {
       with: "",
       options: .regularExpression
     )
-    if normalized.contains("W9S") { return "SD-Watch-W9S" }
-    if normalized.contains("W9") { return "SD-Watch-W9" }
+    if normalized == "W9S" || normalized == "SDWATCHW9S" { return "SD-Watch-W9S" }
+    if normalized == "W9" || normalized == "SDWATCHW9" { return "SD-Watch-W9" }
     return cleaned.isEmpty ? "未知设备" : cleaned
   }
 

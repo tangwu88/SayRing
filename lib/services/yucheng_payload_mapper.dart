@@ -3,13 +3,17 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import '../domain/feature_models.dart';
+import '../domain/wellness_release_policy.dart';
 import '../domain/models.dart';
 import 'yucheng_product_client.dart';
 
 class YuchengPayloadMapper {
   const YuchengPayloadMapper._();
 
-  static DeviceCapabilities capabilities(Map<String, Object?> f) {
+  static DeviceCapabilities capabilities(
+    Map<String, Object?> f, {
+    bool activitySleepOnly = false,
+  }) {
     final metrics = <HealthMetric>{};
     if (f['isSupportStep'] == true) {
       metrics.addAll([
@@ -63,7 +67,9 @@ class YuchengPayloadMapper {
     add('isSupportAddressBook', DeviceFeature.contacts);
     add('isSupportAlarm', DeviceFeature.alarms);
     add('isSupportWeather', DeviceFeature.weather);
-    add('isSupportHealthMonitoring', DeviceFeature.healthMonitoring);
+    if (!activitySleepOnly) {
+      add('isSupportHealthMonitoring', DeviceFeature.healthMonitoring);
+    }
     add('isSupportScreen', DeviceFeature.screenDisplay);
     add('isSupportWatchFace', DeviceFeature.watchFaces);
     const implementedFeatures = {
@@ -84,8 +90,10 @@ class YuchengPayloadMapper {
       sportModes.add(SportMode.mountaineering);
     }
     return DeviceCapabilities(
-      metrics: metrics,
-      manualMetrics: manualMetrics,
+      metrics: activitySleepOnly
+          ? metrics.intersection(WellnessReleasePolicy.activitySleepMetrics)
+          : metrics,
+      manualMetrics: activitySleepOnly ? const {} : manualMetrics,
       sportModes: sportModes,
       features: features,
       integratedFeatures: features.intersection(implementedFeatures),

@@ -67,7 +67,7 @@ class DevicePage extends StatelessWidget {
                         borderRadius: BorderRadius.circular(24),
                       ),
                       alignment: Alignment.center,
-                      child: bound.sdkSource == WearableSdkSource.urion
+                      child: bound.isWatch
                           ? const Icon(
                               Icons.watch_outlined,
                               size: 44,
@@ -113,10 +113,7 @@ class DevicePage extends StatelessWidget {
                                       ? uiCopy(context, "正在重连")
                                       : uiCopy(
                                           context,
-                                          bound.sdkSource ==
-                                                  WearableSdkSource.urion
-                                              ? "等待手表靠近"
-                                              : "等待戒指靠近",
+                                          bound.isWatch ? "等待手表靠近" : "等待戒指靠近",
                                         )),
                               key: const Key('device-recovery-status'),
                               style: const TextStyle(
@@ -165,9 +162,7 @@ class DevicePage extends StatelessWidget {
                                       controller.syncStatus.isEmpty) {
                                     return;
                                   }
-                                  final watch =
-                                      connected.sdkSource ==
-                                      WearableSdkSource.urion;
+                                  final watch = connected.isWatch;
                                   final feedback = succeeded
                                       ? watch
                                             ? appStatusCopy(
@@ -634,8 +629,7 @@ class DevicePage extends StatelessWidget {
                 const SizedBox(height: 10),
                 Text(
                   feature == DeviceFeature.findWatch &&
-                          controller.connectedDevice?.sdkSource ==
-                              WearableSdkSource.urion
+                          controller.connectedDevice?.isWatch == true
                       ? uiCopy(context, '查找手表')
                       : context.l10n.deviceFeatureName(feature),
                   style: const TextStyle(

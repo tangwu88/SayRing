@@ -533,7 +533,37 @@ void main() {
         WearableTransport.coolwear,
       );
     }
-    expect(WearableDeviceClassifier.transportFor('W8'), isNull);
+    for (final name in [
+      'W8',
+      'SD-Watch-W8S',
+      'w8_pro',
+      'W8 Ultra-R',
+      'W8-ultra 3B24',
+      'W8 Plus 549D',
+      'YC W8 Plus 549D',
+      'W8 Pro Max',
+    ]) {
+      expect(
+        WearableDeviceClassifier.transportFor(name),
+        WearableTransport.yucheng,
+        reason: name,
+      );
+    }
+    for (final name in ['W9', 'SD-Watch-W9', 'sd_watch_w9s', 'W9S ABCD']) {
+      expect(
+        WearableDeviceClassifier.transportFor(name),
+        WearableTransport.veepoo,
+        reason: name,
+      );
+    }
+    for (final name in ['W80', 'W90', 'UNKNOWN W9', 'SD-Watch-W90', 'W8 W9']) {
+      final discovered = DeviceInfo.fromMap({'name': name});
+      expect(
+        WearableDeviceClassifier.transportFor(discovered.name),
+        isNull,
+        reason: name,
+      );
+    }
     expect(
       WearableDeviceClassifier.transportFor('Ring'),
       WearableTransport.qring,

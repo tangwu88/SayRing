@@ -24,14 +24,15 @@ WearableBridge createProductionWearableBridge({
                   defaultTargetPlatform == TargetPlatform.iOS)
           ? UrionWearableBridge(healthPolicy: healthReleasePolicy)
           : null),
-  // The iOS activity/sleep release supports only the two verified ring SDKs.
-  // Do not instantiate legacy transports or adopt their saved SDK targets.
-  veepoo: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
-      ? null
-      : veepoo ?? MethodChannelWearableBridge(),
-  yucheng: !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
-      ? null
-      : yucheng ?? YuchengWearableBridge(),
+  knownWatchFamiliesOnly:
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS,
+  veepoo: veepoo ?? MethodChannelWearableBridge(),
+  yucheng:
+      yucheng ??
+      YuchengWearableBridge(
+        activitySleepOnly:
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS,
+      ),
   coolwear:
       coolwear ??
       (!kIsWeb &&

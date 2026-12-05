@@ -91,6 +91,9 @@ class WearableDeviceClassifier {
     ).hasMatch(normalized)) {
       return WearableTransport.urion;
     }
+    final watch = WearableSdkSource.watchFamilyForName(normalized);
+    if (watch == WearableSdkSource.yucheng) return WearableTransport.yucheng;
+    if (watch == WearableSdkSource.veepoo) return WearableTransport.veepoo;
     if (normalized.startsWith('YC')) return WearableTransport.yucheng;
     if (normalized.startsWith('Q_') ||
         normalized.startsWith('O_') ||
@@ -226,6 +229,7 @@ class RoutedWearableBridge
     WearableBridge? qring,
     WearableBridge? urion,
     WearableTransportPreferenceStore? preferenceStore,
+    this.knownWatchFamiliesOnly = false,
     this.restoreOnlyBoundDevice = false,
     this.requireOwnerScopedBinding = false,
     this.includeSystemConnectedCandidates = false,
@@ -248,6 +252,25 @@ class RoutedWearableBridge
 
   final Map<WearableTransport, WearableBridge> _sources;
   final WearableTransportPreferenceStore _preferenceStore;
+  final bool knownWatchFamiliesOnly;
+
+  bool _watchFamilyAllowed(String? name, WearableTransport transport) {
+    if (!knownWatchFamiliesOnly) return true;
+    return switch (transport) {
+      WearableTransport.yucheng =>
+        WearableSdkSource.watchFamilyForName(name ?? '') ==
+            WearableSdkSource.yucheng,
+      WearableTransport.veepoo =>
+        WearableSdkSource.watchFamilyForName(name ?? '') ==
+            WearableSdkSource.veepoo,
+      _ => true,
+    };
+  }
+
+  bool _acceptsCandidate(String name, WearableTransport transport) =>
+      _watchFamilyAllowed(name, transport) &&
+      _providerAcceptsName(name, transport);
+
   final bool restoreOnlyBoundDevice;
   final bool requireOwnerScopedBinding;
   final bool includeSystemConnectedCandidates;
@@ -262,6 +285,17 @@ class RoutedWearableBridge
   // 同一通道也可能换戒指。保留本轮明确目标，旧设备迟到的断开/数据
   // 不能改变新会话代次；此字段不持久化、不替代账号绑定或实际握手。
   String? _activeNativeIdentifier;
+  String? _activeAdvertisedName;
+  bool get _activeIsWatch => switch (_activeTransport) {
+    WearableTransport.urion => true,
+    WearableTransport.yucheng =>
+      WearableSdkSource.watchFamilyForName(_activeAdvertisedName ?? '') ==
+          WearableSdkSource.yucheng,
+    WearableTransport.veepoo =>
+      WearableSdkSource.watchFamilyForName(_activeAdvertisedName ?? '') ==
+          WearableSdkSource.veepoo,
+    _ => false,
+  };
   int _connectionGeneration = 0;
   int? _activeConnectionGeneration;
   final Map<WearableTransport, int> _sourceConnectionGenerations = {};
@@ -390,7 +424,7 @@ class RoutedWearableBridge
         _bindingBelongsToOwner(saved) &&
         saved.deviceName != null &&
         _sources.containsKey(saved.transport) &&
-        _providerAcceptsName(saved.deviceName!, saved.transport);
+        _acceptsCandidate(saved.deviceName!, saved.transport);
   }
 
   // 两种手动入口共用有效期。读取缓存或系统蓝牙期间，切号、换目标、重搜都可能发生。
@@ -417,7 +451,7 @@ class RoutedWearableBridge
         owner == null ||
         saved.ownerKey != owner ||
         saved.deviceName == null ||
-        !_providerAcceptsName(saved.deviceName!, saved.transport)) {
+        !_acceptsCandidate(saved.deviceName!, saved.transport)) {
       return null;
     }
     final DeviceInfo? device;
@@ -431,7 +465,7 @@ class RoutedWearableBridge
     }
     if (device == null ||
         device.id != saved.nativeIdentifier ||
-        !_providerAcceptsName(device.name, saved.transport)) {
+        !_acceptsCandidate(device.name, saved.transport)) {
       return null;
     }
     return device;
@@ -443,7 +477,8 @@ class RoutedWearableBridge
     final saved = await _readVisibleBinding();
     if (!current() || saved == null) return null;
     final source = _sources[saved.transport];
-    if (source == null) {
+    if (source == null ||
+        !_watchFamilyAllowed(saved.deviceName, saved.transport)) {
       throw PlatformException(
         code: 'DEVICE_SDK_UNAVAILABLE',
         message: '此版本不支持该设备，请选择兼容的智能戒指',
@@ -664,7 +699,7 @@ class RoutedWearableBridge
     if (generation != _scanGeneration) return const [];
     for (final batch in batches) {
       for (final device in batch.value) {
-        if (!_providerAcceptsName(device.name, batch.key)) {
+        if (!_acceptsCandidate(device.name, batch.key)) {
           continue;
         }
         final routed = RoutedDevice.fromDevice(batch.key, device);
@@ -696,7 +731,11 @@ class RoutedWearableBridge
 
     Future<void> prepareCached(SavedWearableBinding saved) async {
       final id = RoutedDevice.scopedID(saved.transport, saved.nativeIdentifier);
-      if (!current() || selected.containsKey(id)) return;
+      if (!current() ||
+          selected.containsKey(id) ||
+          !_watchFamilyAllowed(saved.deviceName, saved.transport)) {
+        return;
+      }
       final source = _sources[saved.transport];
       if (source is! WearableRememberedDeviceSelectionBridge) return;
       DeviceInfo? remembered;
@@ -716,7 +755,7 @@ class RoutedWearableBridge
       // Legacy bindings remain explicit manual choices; they never arm recovery.
       if ((saved.ownerKey != null ||
               saved.transport == WearableTransport.urion) &&
-          !_providerAcceptsName(remembered!.name, saved.transport)) {
+          !_acceptsCandidate(remembered!.name, saved.transport)) {
         return;
       }
       selected[id] = RoutedDevice.fromDevice(saved.transport, remembered!);
@@ -752,7 +791,7 @@ class RoutedWearableBridge
         if (!current()) return const [];
         if (saved.ownerKey != owner ||
             saved.deviceName == null ||
-            !_providerAcceptsName(saved.deviceName!, saved.transport)) {
+            !_acceptsCandidate(saved.deviceName!, saved.transport)) {
           continue;
         }
         await prepareCached(saved);
@@ -780,7 +819,7 @@ class RoutedWearableBridge
         }
         if (!current()) return const [];
         for (final device in bonded) {
-          if (!_providerAcceptsName(device.name, entry.key)) {
+          if (!_acceptsCandidate(device.name, entry.key)) {
             continue;
           }
           final routed = RoutedDevice.fromDevice(entry.key, device);
@@ -828,9 +867,10 @@ class RoutedWearableBridge
     }
     final isExplicitRememberedTarget = _manualRecoveryIds.contains(deviceId);
     _directRecoveryLease = null;
-    if ((!isExplicitRememberedTarget ||
-            device.transport == WearableTransport.urion) &&
-        !_providerAcceptsName(device.display.name, device.transport)) {
+    if (!_watchFamilyAllowed(device.display.name, device.transport) ||
+        ((!isExplicitRememberedTarget ||
+                device.transport == WearableTransport.urion) &&
+            !_acceptsCandidate(device.display.name, device.transport))) {
       throw PlatformException(
         code: 'DEVICE_PROVIDER_MISMATCH',
         message: '设备信息已变化，请重新扫描后重试',
@@ -889,6 +929,7 @@ class RoutedWearableBridge
         connectionOwnerKey == _recoveryOwnerKey;
     _activeTransport = device.transport;
     _activeNativeIdentifier = device.nativeIdentifier;
+    _activeAdvertisedName = device.display.name;
     _activeConnectionGeneration = generation;
     _sourceConnectionGenerations[device.transport] = generation;
     try {
@@ -896,7 +937,7 @@ class RoutedWearableBridge
       try {
         if (!isCurrent()) return;
         var verifiedName =
-            _providerAcceptsName(device.display.name, device.transport)
+            _acceptsCandidate(device.display.name, device.transport)
             ? device.display.name
             : null;
         final active = _activeBridge;
@@ -910,7 +951,7 @@ class RoutedWearableBridge
             if (!isCurrent()) return;
             if (details != null &&
                 details.id == device.nativeIdentifier &&
-                _providerAcceptsName(details.name, device.transport)) {
+                _acceptsCandidate(details.name, device.transport)) {
               verifiedName = details.name;
               _scanned[deviceId] = RoutedDevice.fromDevice(
                 device.transport,
@@ -1010,12 +1051,13 @@ class RoutedWearableBridge
             .restoreConnection(profile: profile);
         if (generation != _connectionGeneration) return null;
         if (details == null) continue;
-        if (!_providerAcceptsName(details.name, entry.key)) {
+        if (!_acceptsCandidate(details.name, entry.key)) {
           await bridge.disconnect();
           continue;
         }
         _activeTransport = entry.key;
         _activeNativeIdentifier = details.id;
+        _activeAdvertisedName = details.name;
         _activeConnectionGeneration = generation;
         return RoutedDevice.fromDevice(entry.key, details).display;
       } on PlatformException catch (error) {
@@ -1076,7 +1118,8 @@ class RoutedWearableBridge
             source is! WearableExactTargetRecoveryBridge)) {
       return null;
     }
-    if (source == null) {
+    if (source == null ||
+        !_watchFamilyAllowed(saved.deviceName, saved.transport)) {
       throw PlatformException(
         code: 'DEVICE_SDK_UNAVAILABLE',
         message: '此版本不支持该设备，请选择兼容的智能戒指',
@@ -1085,11 +1128,12 @@ class RoutedWearableBridge
     _requireRecoverySourceAvailable(saved.transport);
     if (source is WearableExactTargetRecoveryBridge &&
         saved.deviceName != null) {
-      if (!_providerAcceptsName(saved.deviceName!, saved.transport)) {
+      if (!_acceptsCandidate(saved.deviceName!, saved.transport)) {
         return null;
       }
       _activeTransport = saved.transport;
       _activeNativeIdentifier = saved.nativeIdentifier;
+      _activeAdvertisedName = saved.deviceName;
       _activeConnectionGeneration = generation;
       _sourceConnectionGenerations[saved.transport] = generation;
       await _armExactRecovery(source, saved, profile);
@@ -1110,7 +1154,7 @@ class RoutedWearableBridge
                   .getConnectedDeviceDetails();
         if (generation != _connectionGeneration) return null;
         if (current?.id == saved.nativeIdentifier &&
-            _providerAcceptsName(current!.name, saved.transport)) {
+            _acceptsCandidate(current!.name, saved.transport)) {
           final routed = RoutedDevice.fromDevice(saved.transport, current);
           _scanned[routed.display.id] = routed;
           return routed.display;
@@ -1201,10 +1245,11 @@ class RoutedWearableBridge
     int generation,
     WearableUserProfile profile,
   ) async {
-    if (!_providerAcceptsName(target.name, transport)) return null;
+    if (!_acceptsCandidate(target.name, transport)) return null;
     final routed = RoutedDevice.fromDevice(transport, target);
     _activeTransport = transport;
     _activeNativeIdentifier = target.id;
+    _activeAdvertisedName = target.name;
     _activeConnectionGeneration = generation;
     _sourceConnectionGenerations[transport] = generation;
     var timedOut = false;
@@ -1439,6 +1484,16 @@ class RoutedWearableBridge
           final deviceId = record.deviceId.isEmpty || existingTransport != null
               ? record.deviceId
               : RoutedDevice.scopedID(transport, record.deviceId);
+          if (_activeIsWatch &&
+              _activeNativeIdentifier != null &&
+              transport != WearableTransport.urion &&
+              deviceId !=
+                  RoutedDevice.scopedID(transport, _activeNativeIdentifier!)) {
+            throw PlatformException(
+              code: 'DEVICE_PROVIDER_MISMATCH',
+              message: '戒指数据来源已变化，请重新连接后同步',
+            );
+          }
           final timeline = record.sleepTimeline == null
               ? null
               : SleepTimeline.fromJson(
@@ -1458,9 +1513,10 @@ class RoutedWearableBridge
             sleepTimeline: timeline,
             sourceVendor: transport.name,
             // 通用路由不能把手表来源降格成戒指；云端按此字段隔离指标。
-            sourceDeviceCategory: transport == WearableTransport.urion
-                ? 'watch'
-                : 'ring',
+            sourceDeviceCategory: _activeIsWatch ? 'watch' : 'ring',
+            sourceModel: record.sourceModel.isNotEmpty
+                ? record.sourceModel
+                : (_activeIsWatch ? _activeAdvertisedName : null),
             sourceApp: 'say-ring',
           );
         })
@@ -1676,7 +1732,7 @@ class RoutedWearableBridge
     if (event.type == 'scanDevice') {
       if (!_acceptScanEvents) return;
       final device = DeviceInfo.fromMap(event.payload);
-      if (!_providerAcceptsName(device.name, transport)) {
+      if (!_acceptsCandidate(device.name, transport)) {
         return;
       }
       final routed = RoutedDevice.fromDevice(transport, device);
@@ -1731,6 +1787,12 @@ class RoutedWearableBridge
           if (payload.containsKey('deviceId')) {
             payload['deviceId'] = scopedIdentifier;
           }
+        }
+        if (event.type == 'healthRecord' && _activeIsWatch) {
+          payload['sourceVendor'] = transport.name;
+          payload['sourceDeviceCategory'] = 'watch';
+          payload['sourceApp'] = 'say-ring';
+          payload['sourceModel'] ??= _activeAdvertisedName;
         }
         if (payload['sleepTimeline'] is Map) {
           try {

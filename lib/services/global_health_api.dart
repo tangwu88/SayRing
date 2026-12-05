@@ -166,7 +166,12 @@ mixin GlobalHealthApi on SaydianApiClient {
           if (record.source == MeasurementSource.wearable && transport != null)
             'vendor': transport.name,
           if (record.source == MeasurementSource.wearable && transport != null)
-            'deviceCategory': transport == WearableTransport.urion
+            'deviceCategory':
+                transport == WearableTransport.urion ||
+                    ((transport == WearableTransport.yucheng ||
+                            transport == WearableTransport.veepoo) &&
+                        record.sourceDeviceCategory == 'watch' &&
+                        record.sourceVendor == transport.name)
                 ? 'watch'
                 : 'ring',
           'origin': record.origin.wireName,

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../domain/feature_models.dart';
 import '../domain/models.dart';
+import '../domain/wellness_release_policy.dart';
 import 'global_storage_scope.dart';
 import 'safe_secure_storage.dart';
 import 'wearable_bridge.dart';
@@ -20,6 +21,7 @@ class YuchengWearableBridge
         WearableConnectionRecoveryBridge {
   YuchengWearableBridge({
     YuchengProductClient? client,
+    this.activitySleepOnly = false,
     this.healthReadTimeout = const Duration(seconds: 8),
     this.initialHealthSettleDelay = const Duration(seconds: 3),
     this.capabilityRetryDelay = const Duration(milliseconds: 500),
@@ -30,6 +32,7 @@ class YuchengWearableBridge
   }) : _client = client ?? PluginYuchengProductClient(),
        _savedDeviceStore =
            savedDeviceStore ?? const SecureYuchengSavedDeviceStore();
+  final bool activitySleepOnly;
   final YuchengProductClient _client;
   final YuchengSavedDeviceStore _savedDeviceStore;
   final Duration healthReadTimeout;
@@ -39,7 +42,7 @@ class YuchengWearableBridge
   final Duration deviceInfoReadTimeout;
   final Duration deviceInfoRetryDelay;
   final _events = StreamController<WearableEvent>.broadcast();
-  bool _initialized = false;
+  Future<void>? _initialization;
   String? _deviceId;
   String _firmware = '';
   String? _hardwareAddress;
@@ -59,15 +62,19 @@ class YuchengWearableBridge
   @override
   Stream<WearableEvent> get events => _events.stream;
 
-  Future<void> _initialize() async {
-    if (_initialized) return;
+  Future<void> _initialize() => _initialization ??= _initializeClient()
+      .catchError((Object error, StackTrace stack) {
+        _initialization = null;
+        Error.throwWithStackTrace(error, stack);
+      });
+
+  Future<void> _initializeClient() async {
     // The vendor's automatic reconnect can establish a hidden GATT session
     // before this bridge knows the device identifier. The bound watch then
     // disappears from scans while the UI still reports it as disconnected.
     // Keep connection ownership in the app so native and visible state agree.
     await _client.initialize(reconnectEnabled: false, logEnabled: false);
     _client.events.listen(_handleEvent);
-    _initialized = true;
   }
 
   @override
@@ -121,7 +128,7 @@ class YuchengWearableBridge
     )) {
       throw PlatformException(
         code: 'YUCHENG_MODEL_MISMATCH',
-        message: '此设备无法使用当前连接方式，请重新选择戒指',
+        message: '此设备无法使用当前连接方式，请重新选择设备',
       );
     }
     _invalidateDeviceSession();
@@ -131,7 +138,7 @@ class YuchengWearableBridge
     if (!connected) {
       throw PlatformException(
         code: 'YUCHENG_CONNECT_FAILED',
-        message: '连接失败，请将戒指靠近手机后重试',
+        message: '连接失败，请将设备靠近手机后重试',
       );
     }
     await _rememberDevice(
@@ -379,6 +386,12 @@ class YuchengWearableBridge
   bool _isCurrentDeviceSession(int generation, String deviceId) =>
       _connectionGeneration == generation && _deviceId == deviceId;
 
+  void _requireDeviceSession(int generation, String id) {
+    if (!_isCurrentDeviceSession(generation, id)) {
+      throw PlatformException(code: 'CONNECTION_DROPPED', message: '设备连接已断开');
+    }
+  }
+
   void _invalidateDeviceSession() {
     _connectionGeneration += 1;
     _deviceId = null;
@@ -401,7 +414,7 @@ class YuchengWearableBridge
     if (_capabilitiesResolved && _capabilities != null) return _capabilities!;
     final activeLoad = _capabilityLoad;
     if (activeLoad != null) return activeLoad;
-    final load = _readCapabilities();
+    final load = _readCapabilities(_connectionGeneration, _connectedId);
     _capabilityLoad = load;
     try {
       return await load;
@@ -410,7 +423,10 @@ class YuchengWearableBridge
     }
   }
 
-  Future<DeviceCapabilities> _readCapabilities() async {
+  Future<DeviceCapabilities> _readCapabilities(
+    int generation,
+    String id,
+  ) async {
     // W8/JL reports the BLE connection before its device-info and watch-face
     // handshake has finished. Keep retrying through that real-device window;
     // the native failure response is safe after the Android patch below.
@@ -418,30 +434,41 @@ class YuchengWearableBridge
       if (attempt > 0) {
         await Future<void>.delayed(capabilityRetryDelay);
       }
+      _requireDeviceSession(generation, id);
       try {
         final flags = await _client.capabilities().timeout(
           const Duration(seconds: 2),
         );
-        final reported = YuchengPayloadMapper.capabilities(flags);
+        _requireDeviceSession(generation, id);
+        final reported = YuchengPayloadMapper.capabilities(
+          flags,
+          activitySleepOnly: activitySleepOnly,
+        );
         if (reported.metrics.isNotEmpty || reported.features.isNotEmpty) {
           _capabilities = reported;
           _capabilitiesResolved = true;
           return reported;
         }
       } catch (_) {
+        _requireDeviceSession(generation, id);
         // The device may still be completing its feature handshake.
       }
     }
     throw PlatformException(
       code: 'CAPABILITIES_UNAVAILABLE',
-      message: '暂时无法读取此戒指的功能',
+      message: '暂时无法读取设备功能',
     );
   }
 
   Future<void> _publishCapabilitiesWhenReady() async {
+    final generation = _connectionGeneration;
     try {
       final reported = await getCapabilities();
-      if (_deviceId == null || _events.isClosed) return;
+      if (generation != _connectionGeneration ||
+          _deviceId == null ||
+          _events.isClosed) {
+        return;
+      }
       _events.add(
         WearableEvent(type: 'capabilitiesUpdated', payload: reported.toJson()),
       );
@@ -453,23 +480,24 @@ class YuchengWearableBridge
   @override
   Future<List<HealthRecord>> syncHealthData({String? cursor}) async {
     final id = _connectedId;
+    final generation = _connectionGeneration;
     if (_needsInitialHealthSettle) {
       _needsInitialHealthSettle = false;
       // Yuc/JL finishes its device-info handshake shortly after BLE reports
       // ready. Keep this vendor-specific delay inside the Yuc bridge so Vep
       // devices and unrelated UI flows are never held back.
       await Future<void>.delayed(initialHealthSettleDelay);
-      if (_deviceId != id) {
-        throw PlatformException(code: 'CONNECTION_DROPPED', message: '设备连接已断开');
-      }
+      _requireDeviceSession(generation, id);
     }
     final rows = <int, List<Map<String, Object?>>>{};
     for (final type in [
       YuchengHealthDataType.step,
       YuchengHealthDataType.sleep,
-      YuchengHealthDataType.heartRate,
-      YuchengHealthDataType.bloodPressure,
-      YuchengHealthDataType.combined,
+      if (!activitySleepOnly) ...[
+        YuchengHealthDataType.heartRate,
+        YuchengHealthDataType.bloodPressure,
+        YuchengHealthDataType.combined,
+      ],
     ]) {
       final result = await _client
           .health(type)
@@ -477,9 +505,10 @@ class YuchengWearableBridge
             healthReadTimeout,
             onTimeout: () => throw PlatformException(
               code: 'YUCHENG_SYNC_TIMEOUT',
-              message: '戒指数据读取超时，请稍后重试',
+              message: '设备数据读取超时，请稍后重试',
             ),
           );
+      _requireDeviceSession(generation, id);
       if (result.status == 0) {
         rows[type] = result.data ?? const [];
       } else if (result.status != 2) {
@@ -503,6 +532,7 @@ class YuchengWearableBridge
   @override
   Future<void> startMeasurement(HealthMetric metric) async {
     _connectedId;
+    if (activitySleepOnly) throw _unsupported();
     final type = _measurements[metric];
     if (type == null) throw _unsupported();
     _activeMeasurementMetric = metric;
@@ -519,6 +549,7 @@ class YuchengWearableBridge
   @override
   Future<void> stopMeasurement(HealthMetric metric) async {
     _connectedId;
+    if (activitySleepOnly) throw _unsupported();
     final type = _measurements[metric];
     if (type == null) throw _unsupported();
     if (_activeMeasurementMetric == metric) {
@@ -581,10 +612,15 @@ class YuchengWearableBridge
     final deviceId = _connectedId;
     final r = await _client.health(YuchengHealthDataType.sportHistory);
     _require(r);
-    return YuchengPayloadMapper.sportRecords(
+    final records = YuchengPayloadMapper.sportRecords(
       deviceId: deviceId,
       rows: r.data ?? const [],
     );
+    return activitySleepOnly
+        ? records
+              .map(const WellnessReleasePolicy(enabled: true).projectSport)
+              .toList()
+        : records;
   }
 
   @override
@@ -593,7 +629,7 @@ class YuchengWearableBridge
   @override
   Future<void> setAutoMeasureSetting(String type, bool enabled) async {
     _connectedId;
-    if (type != 'heart_rate') throw _unsupported();
+    if (activitySleepOnly || type != 'heart_rate') throw _unsupported();
     _require(await _client.setHealthMonitoring(enabled));
   }
 
@@ -602,6 +638,7 @@ class YuchengWearableBridge
   @override
   Future<void> setHeartRateWarning(int value) async {
     _connectedId;
+    if (activitySleepOnly) throw _unsupported();
     _require(await _client.setHeartRateAlarm(value));
   }
 
@@ -710,6 +747,11 @@ class YuchengWearableBridge
       // battery value.
       _invalidateDeviceSession();
     }
+    if (activitySleepOnly &&
+        (type == 'deviceHealthDataMeasureStateChange' ||
+            (type.startsWith('deviceReal') && type != 'deviceRealSport'))) {
+      return;
+    }
     if (type == 'deviceHealthDataMeasureStateChange') {
       _handleMeasurementState(payload);
       return;
@@ -793,7 +835,7 @@ class YuchengWearableBridge
     return WearableEvent(type: 'sportState', payload: eventPayload);
   }
 
-  static WearableEvent _sportDataEvent(Map<String, Object?> payload) {
+  WearableEvent _sportDataEvent(Map<String, Object?> payload) {
     final normalized = <String, Object?>{};
     void add(String key, Object? raw) {
       final value = _number(raw);
@@ -803,11 +845,11 @@ class YuchengWearableBridge
     }
 
     add('durationSeconds', payload['time']);
-    add('heartRate', payload['heartRate']);
+    if (!activitySleepOnly) add('heartRate', payload['heartRate']);
     add('steps', payload['step']);
     add('distanceMeters', payload['distance']);
     add('calories', payload['calories']);
-    add('vo2max', payload['vo2max']);
+    if (!activitySleepOnly) add('vo2max', payload['vo2max']);
     return WearableEvent(type: 'sportData', payload: normalized);
   }
 

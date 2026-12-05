@@ -1756,8 +1756,7 @@ class AppController extends ChangeNotifier {
   DeviceInfo? rememberedDevice;
   // 提示语跟随当前连接；断开时继续使用已保存目标。它不参与识别、绑定或数据路由。
   bool get usesDevicePrompts =>
-      (connectedDevice ?? rememberedDevice)?.sdkSource ==
-      WearableSdkSource.urion;
+      (connectedDevice ?? rememberedDevice)?.isWatch == true;
 
   String _deviceStatusCopy(String value) =>
       appStatusCopy(value, genericDevice: usesDevicePrompts);
@@ -3478,7 +3477,7 @@ class AppController extends ChangeNotifier {
         workout.$1 == _sessionGeneration &&
         workout.$2 != device.id.toLowerCase()) {
       errorMessage = '请先结束当前运动，再连接其他戒指';
-      _errorUsesDeviceTerms = device.sdkSource == WearableSdkSource.urion;
+      _errorUsesDeviceTerms = device.isWatch;
       notifyListeners();
       return;
     }
@@ -3698,7 +3697,7 @@ class AppController extends ChangeNotifier {
         SyncDiagnosticState.failed,
         code: failureCode,
       );
-      _errorUsesDeviceTerms = device.sdkSource == WearableSdkSource.urion;
+      _errorUsesDeviceTerms = device.isWatch;
     }
     notifyListeners();
   }
