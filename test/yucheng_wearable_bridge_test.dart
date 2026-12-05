@@ -41,6 +41,44 @@ void main() {
     await bridge.disconnect();
   });
 
+  test(
+    'discards a W8 history reply after reconnecting the same watch',
+    () async {
+      final reply =
+          Completer<YuchengOperationResult<List<Map<String, Object?>>>>();
+      final client = _FakeYuchengClient(
+        modelName: 'W8',
+        scannedName: 'W8',
+        healthResult: reply.future,
+      );
+      final bridge = YuchengWearableBridge(
+        client: client,
+        initialHealthSettleDelay: Duration.zero,
+        savedDeviceStore: _MemoryYuchengSavedDeviceStore(),
+      );
+      await bridge.scanDevices();
+      await bridge.connect('YC-01', profile: _profile);
+      final stale = expectLater(
+        bridge.syncHealthData(),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            'CONNECTION_DROPPED',
+          ),
+        ),
+      );
+      await client.firstHealthRead.future;
+      expect(client.healthCalls, [YuchengHealthDataType.step]);
+      await bridge.disconnect();
+      await bridge.connect('YC-01', profile: _profile);
+      reply.complete(const YuchengOperationResult(0, []));
+      await stale;
+      expect(client.healthCalls, [YuchengHealthDataType.step]);
+      await bridge.disconnect();
+    },
+  );
+
   test('keeps vendor auto reconnect from hiding a bound W8', () async {
     final client = _FakeYuchengClient(modelName: 'W8 Ultra');
     final bridge = YuchengWearableBridge(
@@ -659,6 +697,7 @@ class _FakeYuchengClient implements YuchengProductClient {
   int basicInfoCalls = 0;
   int findDeviceCalls = 0;
   final List<(int, int)> sportCalls = [];
+  final firstHealthRead = Completer<void>();
   final List<int> healthCalls = [];
   final List<String> savedConnectCalls = [];
   final _events = StreamController<Map<String, Object?>>.broadcast();
@@ -743,6 +782,7 @@ class _FakeYuchengClient implements YuchengProductClient {
   @override
   Future<YuchengOperationResult<List<Map<String, Object?>>>> health(int type) {
     healthCalls.add(type);
+    if (!firstHealthRead.isCompleted) firstHealthRead.complete();
     return healthResult ?? Future.value(const YuchengOperationResult(0, []));
   }
 

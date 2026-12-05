@@ -48,6 +48,26 @@ void main() {
       expect(selected.map((r) => r.id), ['watch-steps', 'valid-ring-heart']);
     },
   );
+  for (final vendor in ['yucheng', 'veepoo']) {
+    test(
+      'selected $vendor watch takes priority over a ring for the same day',
+      () {
+        final rows = [
+          _record('ring'),
+          _record('selected', category: 'watch', deviceId: '$vendor:one'),
+          _record('other', category: 'watch', deviceId: '$vendor:two'),
+        ];
+        expect(
+          ringPreferredHealthRecords(
+            rows,
+            preferredDeviceId: '$vendor:one',
+          ).map((r) => r.id),
+          ['selected'],
+        );
+        expect(ringPreferredHealthRecords(rows).map((r) => r.id), ['ring']);
+      },
+    );
+  }
   test('ring wins per metric and missing ring metric falls back to watch', () {
     final selected = ringPreferredHealthRecords([
       _record('ring-heart'),
