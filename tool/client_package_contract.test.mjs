@@ -32,7 +32,11 @@ test('packaging does not alter the supplied branding originals', () => {
   assert.doesNotMatch(manifest, /- assets\/branding\/ai-health-manager-doctor\.png/);
   assert.match(manifest, /- assets\/branding\/ai-health-manager-doctor-optimized\.png/);
   assert.ok(fs.statSync('assets/branding/ai-health-manager-doctor-optimized.png').size < fs.statSync('assets/branding/ai-health-manager-doctor.png').size);
-  assert.match(read('lib/ui/pages/dashboard.dart'), /ai-health-manager-doctor-optimized\.png/);
+  assert.match(read('lib/ui/pages/dashboard.dart'), /\bSaydianBrandMark\(/);
+  const brandMark = 'assets/branding/saidian-brand-mark.png';
+  assert.ok(read('lib/ui/brand_assets.dart').includes(`'${brandMark}'`));
+  assert.ok(manifest.split('\n').some(line => line.trim() === `- ${brandMark}`));
+  assert.ok(fs.statSync(brandMark).size > 0);
 });
 
 test('non-Debug packaging strips only local symbols and keeps dSYM', () => {

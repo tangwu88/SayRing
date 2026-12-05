@@ -14,6 +14,8 @@ public final class CoolWearVerifiedSyncTest {
     MethodChannel.Result pendingHealthSync, pendingSportSync;
     Runnable syncDeadline;
     CoolWearSyncWindow syncWindow, healthProgressWindow;
+    final CoolWearClockSync clockSync = new CoolWearClockSync();
+    Boolean autoHeartEnabled, autoOxygenEnabled;
     final String connectedId = "test-ring", connectedName = "R7 Ultra", TAG = "test";
     boolean linkConnected = true, deviceInfoReceived = true, historyObserverReady = true;
     long historyRequestGeneration;

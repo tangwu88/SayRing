@@ -51,9 +51,9 @@ test('重复健康回包、晚到运动与共享同步窗口按真实时钟交�
     const fixture = readFileSync(new URL('./fixtures/CoolWearVerifiedSyncTest.java', import.meta.url), 'utf8');
     const file = join(directory, 'CoolWearVerifiedSyncTest.java');
     writeFileSync(file, fixture.replace('// PRODUCTION_METHODS', methods));
-    const window = fileURLToPath(new URL('../android/app/src/main/java/cc/saidian/saydian_app/CoolWearSyncWindow.java', import.meta.url));
-    const batch = fileURLToPath(new URL('../android/app/src/main/java/cc/saidian/saydian_app/CoolWearHistoryBatch.java', import.meta.url));
-    execFileSync('javac', ['-encoding', 'UTF-8', '-d', directory, file, window, batch]);
+    const bridgeDirectory = fileURLToPath(new URL('../android/app/src/main/java/cc/saidian/saydian_app/', import.meta.url));
+    const dependencies = ['CoolWearSyncWindow.java', 'CoolWearHistoryBatch.java', 'CoolWearClockSync.java', 'CoolWearReadEvidence.java'];
+    execFileSync('javac', ['-encoding', 'UTF-8', '-d', directory, file, ...dependencies.map(name => join(bridgeDirectory, name))]);
     execFileSync('java', ['-ea', '-cp', directory, 'cc.saidian.saydian_app.CoolWearVerifiedSyncTest']);
   } finally { rmSync(directory, {recursive:true, force:true}); }
 });
