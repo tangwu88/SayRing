@@ -421,6 +421,41 @@ class RunnerTests: XCTestCase {
     XCTAssertFalse(gate.isInFlight)
   }
 
+  func testVeepooPreciseSleepStorageUsesTheReportedMode() {
+    XCTAssertFalse(VeepooSleepHistory.usesPreciseStorage(sleepType: 0))
+    XCTAssertTrue(VeepooSleepHistory.usesPreciseStorage(sleepType: 1))
+    XCTAssertFalse(VeepooSleepHistory.usesPreciseStorage(sleepType: 2))
+    XCTAssertTrue(VeepooSleepHistory.usesPreciseStorage(sleepType: 3))
+  }
+
+  func testVeepooPreciseSleepSummaryPreservesUnitsAndMissingStages() throws {
+    let summary = try XCTUnwrap(VeepooSleepHistory.preciseSummary(
+      sleepMinutes: " 420 ", deepMinutes: "90", lightMinutes: "290",
+      remMinutes: nil, awakeMinutes: "15"
+    ))
+    XCTAssertEqual(summary["value"]?.doubleValue, 7)
+    XCTAssertEqual(summary["deepHours"]?.doubleValue, 1.5)
+    XCTAssertEqual(summary["lightHours"]?.doubleValue, 290.0 / 60)
+    XCTAssertNil(summary["remHours"])
+    XCTAssertEqual(summary["awakeMinutes"]?.doubleValue, 15)
+  }
+
+  func testVeepooPreciseSleepRejectsMissingOrInvalidTotals() throws {
+    for total in [nil, "", "0", "-4", "nan", "1441"] {
+      XCTAssertNil(VeepooSleepHistory.preciseSummary(
+        sleepMinutes: total, deepMinutes: "30", lightMinutes: "10",
+        remMinutes: nil, awakeMinutes: nil
+      ))
+    }
+    let summary = try XCTUnwrap(VeepooSleepHistory.preciseSummary(
+      sleepMinutes: "40", deepMinutes: "-3", lightMinutes: "40",
+      remMinutes: "nan", awakeMinutes: "0"
+    ))
+    XCTAssertNil(summary["deepHours"])
+    XCTAssertNil(summary["remHours"])
+    XCTAssertEqual(summary["awakeMinutes"]?.intValue, 0)
+  }
+
   func testWearableDeviceSessionGateRejectsLateReadsAndOldDevices() throws {
     var gate = WearableDeviceSessionGate()
     gate.beginSession(routeID: "device-a")

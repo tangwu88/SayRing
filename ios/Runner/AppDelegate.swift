@@ -337,6 +337,46 @@ struct WearableHealthSyncGate {
   }
 }
 
+enum VeepooSleepHistory {
+  static func usesPreciseStorage(sleepType: Int) -> Bool {
+    // VPPeripheralModel documents both 1 and 3 as precise sleep.
+    sleepType == 1 || sleepType == 3
+  }
+
+  static func preciseSummary(
+    sleepMinutes: String?,
+    deepMinutes: String?,
+    lightMinutes: String?,
+    remMinutes: String?,
+    awakeMinutes: String?
+  ) -> [String: NSNumber]? {
+    guard let sleep = minutes(sleepMinutes) else { return nil }
+    let hours = sleep / 60
+    guard hours >= 0.01 else { return nil }
+    var values = ["value": NSNumber(value: hours)]
+    for (key, input) in [
+      ("deepHours", deepMinutes),
+      ("lightHours", lightMinutes),
+      ("remHours", remMinutes),
+    ] {
+      if let duration = minutes(input) {
+        values[key] = NSNumber(value: duration / 60)
+      }
+    }
+    if let awake = minutes(awakeMinutes) {
+      values["awakeMinutes"] = NSNumber(value: awake)
+    }
+    return values
+  }
+
+  private static func minutes(_ input: String?) -> Double? {
+    guard let text = input?.trimmingCharacters(in: .whitespacesAndNewlines),
+          let value = Double(text), value.isFinite, (0...1440).contains(value)
+    else { return nil }
+    return value
+  }
+}
+
 struct WearableDeviceSessionIdentity: Equatable {
   let routeID: String
   let generation: UInt
@@ -3417,6 +3457,10 @@ private final class VeepooWearableAdapter: WearableAdapter {
     guard let model = connected else { return [] }
     let tableID = model.deviceAddress
     let days = max(Int(model.saveDays), 1)
+    let usesPreciseSleep = manager.peripheralModel.map {
+      Self.routeIdentifier($0) == connectedRouteID &&
+        VeepooSleepHistory.usesPreciseStorage(sleepType: $0.sleepType)
+    } ?? false
     var records: [[String: Any]] = []
     for offset in 0..<days {
       guard let date = Calendar.current.date(byAdding: .day, value: -offset, to: Date()) else { continue }
@@ -3468,7 +3512,21 @@ private final class VeepooWearableAdapter: WearableAdapter {
         }
       }
 
-      if let sleepData = VPDataBaseOperation.veepooSDKGetSleepData(withDate: dateString, andTableID: tableID) as? [[String: Any]] {
+      if usesPreciseSleep {
+        let sleepData =
+          VPDataBaseOperation.veepooSDKGetAccurateSleepData(withDate: dateString, andTableID: tableID) ?? []
+        for item in sleepData {
+          guard let values = VeepooSleepHistory.preciseSummary(
+            sleepMinutes: item.sleepDuration,
+            deepMinutes: item.deepDuration,
+            lightMinutes: item.lightDuration,
+            remMinutes: item.otherDuration,
+            awakeMinutes: item.getUpDuration
+          ) else { continue }
+          let at = Self.parseDate(item.sleepTime) ?? dayAtNoon
+          records.append(record(type: "sleep", values: values, unit: "h", at: at))
+        }
+      } else if let sleepData = VPDataBaseOperation.veepooSDKGetSleepData(withDate: dateString, andTableID: tableID) as? [[String: Any]] {
         for item in sleepData {
           let hours = Self.number(item["SLE_HOUR"])?.doubleValue ?? 0
           let minutes = Self.number(item["SLE_MINUTE"])?.doubleValue ?? 0

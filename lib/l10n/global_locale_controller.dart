@@ -224,19 +224,30 @@ String uiCopy(
 }
 
 // 仅调用于控制器维护的状态/错误，绝不传入文章或用户的健康内容。
-final _statusTemplates = legacyUiEnglish.entries
-    .where((e) => e.key.contains(RegExp(r'\{p\d+\}')))
-    .map((e) {
-      final keys = RegExp(
-        r'\{p\d+\}',
-      ).allMatches(e.key).map((m) => m[0]!).toList();
-      var pattern = RegExp.escape(e.key);
-      for (final key in keys) {
-        pattern = pattern.replaceFirst(RegExp.escape(key), '(.+?)');
-      }
-      return (RegExp('^$pattern\$'), e.value, keys);
-    })
-    .toList();
+final _statusParameter = RegExp(r'\{p\d+\}');
+// 有固定前缀的状态应优先于「{p0} {p1}条」等通用计数模板。
+final _statusTemplates =
+    (legacyUiEnglish.entries
+            .where((e) => e.key != e.value && e.key.contains(_statusParameter))
+            .toList()
+          ..sort(
+            (a, b) => b.key
+                .replaceAll(_statusParameter, '')
+                .length
+                .compareTo(a.key.replaceAll(_statusParameter, '').length),
+          ))
+        .map((e) {
+          final keys = _statusParameter
+              .allMatches(e.key)
+              .map((m) => m[0]!)
+              .toList();
+          var pattern = RegExp.escape(e.key);
+          for (final key in keys) {
+            pattern = pattern.replaceFirst(RegExp.escape(key), '(.+?)');
+          }
+          return (RegExp('^$pattern\$'), e.value, keys);
+        })
+        .toList();
 String appStatusCopy(
   String value, {
   BuildContext? context,
@@ -262,7 +273,7 @@ String appStatusCopy(
   for (final (pattern, english, keys) in _statusTemplates) {
     final match = pattern.firstMatch(value);
     if (match == null) continue;
-    return english.replaceAllMapped(RegExp(r'\{p\d+\}'), (m) {
+    return english.replaceAllMapped(_statusParameter, (m) {
       final i = keys.indexOf(m[0]!);
       final original = i < 0 ? m[0]! : match[i + 1]!;
       return (genericDevice

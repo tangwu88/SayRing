@@ -134,6 +134,10 @@ void main() {
       'Records saved: 3. You can sync again later.',
     );
     expect(
+      appStatusCopy('已同步 4 条', context: current, genericDevice: true),
+      'Synced 4 records',
+    );
+    expect(
       appStatusCopy('设备已连接，但戒指数据读取超时', context: current, genericDevice: true),
       'Device connected. Reading device data timed out.',
     );
@@ -156,6 +160,10 @@ void main() {
     expect(
       appStatusCopy('已保存 3 条，可稍后再次同步', context: current),
       '已保存 3 条，可稍后再次同步',
+    );
+    expect(
+      appStatusCopy('已同步 4 条', context: current, genericDevice: true),
+      '已同步 4 条',
     );
   });
 
