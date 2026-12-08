@@ -3795,7 +3795,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
 
   private static func isW9(_ rawName: String?) -> Bool {
     let name = displayName(rawName)
-    return name.range(of: #"^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?W9(?:[ _-]*S)?(?:[ _-]+[0-9A-F]{4})?$"#,
+    return name.range(of: #"^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?W9(?:[ _-]*(?:S|PRO))?(?:[ _-]+[0-9A-F]{4})?$"#,
                       options: [.regularExpression, .caseInsensitive]) != nil
   }
 
@@ -3816,6 +3816,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
       options: .regularExpression
     )
     if normalized == "W9S" || normalized == "SDWATCHW9S" { return "SD-Watch-W9S" }
+    if normalized == "W9PRO" || normalized == "SDWATCHW9PRO" { return "SD-Watch-W9Pro" }
     if normalized == "W9" || normalized == "SDWATCHW9" { return "SD-Watch-W9" }
     return cleaned.isEmpty ? "未知设备" : cleaned
   }

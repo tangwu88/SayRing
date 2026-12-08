@@ -549,14 +549,31 @@ void main() {
         reason: name,
       );
     }
-    for (final name in ['W9', 'SD-Watch-W9', 'sd_watch_w9s', 'W9S ABCD']) {
+    for (final name in [
+      'W9',
+      'SD-Watch-W9',
+      'sd_watch_w9s',
+      'W9S ABCD',
+      'SD-Watch-W9Pro',
+      'W9 Pro',
+      'sd_watch_w9_pro 12AB',
+    ]) {
       expect(
         WearableDeviceClassifier.transportFor(name),
         WearableTransport.veepoo,
         reason: name,
       );
     }
-    for (final name in ['W80', 'W90', 'UNKNOWN W9', 'SD-Watch-W90', 'W8 W9']) {
+    for (final name in [
+      'W80',
+      'W90',
+      'UNKNOWN W9',
+      'SD-Watch-W90',
+      'W8 W9',
+      'UNKNOWN W9 Pro',
+      'SD-Watch-W9Pro Max',
+      'W9Prose',
+    ]) {
       final discovered = DeviceInfo.fromMap({'name': name});
       expect(
         WearableDeviceClassifier.transportFor(discovered.name),
