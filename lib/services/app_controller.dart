@@ -2145,10 +2145,18 @@ class AppController extends ChangeNotifier {
         const {'R7Pro', 'HR05', 'R7Ultra'}.contains(device.model);
   }
 
-  // 睡眠概览是账号历史的查看入口，所有型号都显示，断连或未收到睡眠包也不隐藏。
-  // 入口可见不等于设备支持采集；同步、测量、数据归属仍按原有真实能力与账号校验。
+  // 睡眠历史的查看权限独立于首页卡片和设备采集能力。
   bool get canOpenSleepOverview =>
       isMetricAvailableInRelease(HealthMetric.sleep);
+
+  bool get showHomeSleepOverview {
+    final device = connectedDevice ?? rememberedDevice;
+    if (device == null) return canOpenSleepOverview;
+    final source = device.sdkSource;
+    return canOpenSleepOverview &&
+        WearableSdkSource.watchFamilyForName(device.name) != source &&
+        WearableSdkSource.watchFamilyForName(device.model ?? '') != source;
+  }
 
   bool get canBrowseSavedActivity =>
       isMetricAvailableInRelease(HealthMetric.steps) &&

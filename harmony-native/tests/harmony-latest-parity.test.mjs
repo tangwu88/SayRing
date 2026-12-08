@@ -32,6 +32,23 @@ test('capability filtering never treats account history as a device grant',()=>{
   s.connected=false;assert.equal(home.ringMetricVisible(s,'connected','heart'),false);
   s.connected=true;s.deviceKey='';assert.equal(home.ringMetricVisible(s,'connected','heart'),false);
 });
+test('the W8 and W9 home sleep overview exception preserves the sleep metric',()=>{
+  const s=snapshot();
+  s.capabilities.sleep=true;
+  for(const name of ['赛电 W8','W8S','SD-Watch-W8 Ultra-R 7372','W8 Pro Max']) {
+    s.deviceName=name;
+    assert.equal(home.ringHidesHomeSleepOverview(s),true);
+    assert.equal(home.ringMetricVisible(s,'connected','sleep'),true);
+  }
+  Object.assign(s,{provider:'Vep',deviceName:'Watch',model:'W9 Pro'});
+  assert.equal(home.ringHidesHomeSleepOverview(s),true);
+  Object.assign(s,{deviceName:'SD-Watch-W9S',model:''});
+  assert.equal(home.ringHidesHomeSleepOverview(s),true);
+  s.deviceName='ET488';
+  assert.equal(home.ringHidesHomeSleepOverview(s),false);
+  Object.assign(s,{provider:'Moyoung',deviceName:'W9 Pro'});
+  assert.equal(home.ringHidesHomeSleepOverview(s),false);
+});
 test('activity conversion preserves unknown calories and converts only explicit distance units',()=>{
   const r=record('activity',8000,'raw','calories');
   assert.deepEqual(home.ringActivitySummary(r),{});

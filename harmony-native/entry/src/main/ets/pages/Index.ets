@@ -41,7 +41,8 @@ import { appLocaleStore } from '../services/AppLocaleStore';
 import { RING_THEME, RING_CUSTOMER_SERVICE, ringLoginIdentifier, ringLoginAvailable, HomeCardLayout, orderedHomeCards,
   ringCareOptions, toggleRingCareGroup } from '../model/RingParity';
 import { homeCardPreferenceStore } from '../services/HomeCardPreferenceStore';
-import { ringMetricVisible, ringTodayActivity, ringActivityText, ringActivityProgress } from '../model/RingHomePresentation';
+import { ringMetricVisible, ringHidesHomeSleepOverview, ringTodayActivity, ringActivityText,
+  ringActivityProgress } from '../model/RingHomePresentation';
 import { ringLoginFailure } from '../model/RingParity';
 import { ReadingNotice, ReadingSettings, defaultReadingSettings } from '../model/ReadingReminders';
 import { personalReadingReminders } from '../services/PersonalReadingReminders';
@@ -3466,7 +3467,8 @@ struct Index {
       }.width('100%').alignItems(VerticalAlign.Center)
 
       if (this.homeMetrics().some((metric: WearableMetricSpec) => metric.key === 'activity')) this.TodayActivity()
-      if (this.homeMetrics().some((metric: WearableMetricSpec) => metric.key === 'sleep')) {
+      if (!ringHidesHomeSleepOverview(this.wearableSnapshot) &&
+        this.homeMetrics().some((metric: WearableMetricSpec) => metric.key === 'sleep')) {
         Column({ space: 12 }) {
           Row() {
             Text('睡眠概览').fontSize(20).fontWeight(FontWeight.Bold).fontColor(INK).layoutWeight(1)

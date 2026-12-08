@@ -20,6 +20,14 @@ export function ringMetricVisible(snapshot: WearableSnapshot, phase: WearableCon
     key !== 'sport' && ringMetricSupported(snapshot.capabilities, key);
 }
 
+const w8Name = /^(?:(?:SD[ _-]*WATCH|WATCH|SD|赛电)[ _-]+)?(?:YC[ _-]+)?W8(?:[ _-]*(?:S|PLUS|PRO(?:[ _-]*MAX)?|ULTRA(?:[ _-]*R)?))?(?:[ _-]+[0-9A-F]{4})?$/i;
+const w9Name = /^(?:(?:SD[ _-]*WATCH|WATCH|SD|赛电)[ _-]+)?W9(?:[ _-]*(?:S|PRO))?(?:[ _-]+[0-9A-F]{4})?$/i;
+
+export function ringHidesHomeSleepOverview(snapshot: WearableSnapshot): boolean {
+  const family = snapshot.provider === 'Yuc' ? w8Name : snapshot.provider === 'Vep' ? w9Name : undefined;
+  return family !== undefined && [snapshot.deviceName, snapshot.model].some(name => family.test(name.trim()));
+}
+
 export interface RingActivitySummary { steps?: number; distance?: number; calories?: number; }
 export function ringTodayActivity(records: HealthRecord[], deviceKey: string, now: number): RingActivitySummary {
   if (!deviceKey || !Number.isFinite(now)) return {};

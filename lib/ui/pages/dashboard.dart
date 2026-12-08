@@ -225,7 +225,7 @@ class DashboardPage extends StatelessWidget {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (controller.canOpenSleepOverview) ...[
+                    if (controller.showHomeSleepOverview) ...[
                       _SleepQuickCard(controller: controller),
                       SizedBox(
                         height: controller.canOpenCardiovascularTrends
