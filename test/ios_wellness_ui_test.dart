@@ -27,7 +27,11 @@ HealthRecord _record(HealthMetric metric) => HealthRecord(
           'efficiency': 95,
         }
       : const {'value': 88, 'diseaseRisk': 80, 'chdRisk': 80},
-  unit: metric == HealthMetric.sleep ? 'h' : '',
+  unit: switch (metric) {
+    HealthMetric.sleep => 'h',
+    HealthMetric.bloodPressure => 'mmHg',
+    _ => '',
+  },
   measuredAt: DateTime.utc(2026, 10, 1),
   timezone: '+08:00',
   deviceId: 'synthetic-ring',
@@ -49,10 +53,14 @@ AppController _controller({bool wellness = true}) => AppController(
   wellnessOnly: wellness,
 );
 
-Future<void> _pump(WidgetTester tester, Widget page) async {
+Future<void> _pump(
+  WidgetTester tester,
+  Widget page, {
+  Locale locale = const Locale('zh'),
+}) async {
   await tester.pumpWidget(
     MaterialApp(
-      locale: const Locale('zh'),
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: page,
@@ -83,7 +91,7 @@ void main() {
       origin: MeasurementOrigin.watchHistory,
       sourceVendor: 'veepoo',
       sourceDeviceCategory: 'watch',
-      values: const {'systolic': 123, 'diastolic': 78},
+      values: const {'pulse': 67, 'systolic': 123, 'diastolic': 78},
     );
     controller.connectedDevice = watch;
     controller.deviceCapabilityState = DeviceCapabilityState.ready;
@@ -106,6 +114,29 @@ void main() {
       controller.latestByMetric[HealthMetric.bloodPressure],
       same(pressure),
     );
+
+    await _pump(
+      tester,
+      HealthRecordDetailPage(controller: controller, record: pressure),
+    );
+    expect(find.text('123 mmHg'), findsOneWidget);
+    expect(find.text('78 mmHg'), findsOneWidget);
+    expect(find.text('67 bpm'), findsOneWidget);
+    expect(find.text('67 mmHg'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('收缩压')).dy,
+      lessThan(tester.getTopLeft(find.text('脉搏')).dy),
+    );
+
+    await _pump(
+      tester,
+      HealthRecordDetailPage(controller: controller, record: pressure),
+      locale: const Locale('en'),
+    );
+    expect(find.text('Systolic'), findsOneWidget);
+    expect(find.text('Diastolic'), findsOneWidget);
+    expect(find.text('Pulse'), findsOneWidget);
+    expect(find.text('67 bpm'), findsOneWidget);
 
     await _pump(
       tester,

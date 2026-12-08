@@ -294,7 +294,14 @@ class _HealthRecordDetailPageState extends State<HealthRecordDetailPage> {
         record.metric == HealthMetric.hrv &&
         record.sourceVendor == 'coolwear' &&
         record.rawVersion >= 2;
-    final values = record.values.entries
+    final entries = record.metric == HealthMetric.bloodPressure
+        ? {
+            for (final key in const ['systolic', 'diastolic', 'pulse'])
+              if (record.values[key] case final num value) key: value,
+            ...record.values,
+          }.entries
+        : record.values.entries;
+    final values = entries
         .where(
           (entry) =>
               (!controller.isWellnessOnly ||
@@ -374,9 +381,12 @@ class _HealthRecordDetailPageState extends State<HealthRecordDetailPage> {
                       title: Text(
                         isRriHrv && values[index].key == 'rri'
                             ? uiCopy(context, "平均 NN 间期")
-                            : healthValueLabel(
-                                values[index].key,
-                                record.metric,
+                            : uiCopy(
+                                context,
+                                healthValueLabel(
+                                  values[index].key,
+                                  record.metric,
+                                ),
                               ),
                       ),
                       trailing: Text(

@@ -128,6 +128,7 @@ String healthValueLabel(String key, HealthMetric metric) => switch (key) {
   'efficiency' when metric == HealthMetric.sleep => '睡眠效率',
   'systolic' => '收缩压',
   'diastolic' => '舒张压',
+  'pulse' when metric == HealthMetric.bloodPressure => '脉搏',
   'skinTemperature' => '皮肤温度',
   'meanHeartRate' || 'averageHeartRate' => '平均心率',
   'averageHRV' || 'hrv' => HealthMetric.hrv.label,
@@ -175,6 +176,7 @@ String healthValueLabel(String key, HealthMetric metric) => switch (key) {
 };
 
 String healthValueUnit(String key, HealthRecord record) => switch (key) {
+  'pulse' when record.metric == HealthMetric.bloodPressure => 'bpm',
   'rri' when record.metric == HealthMetric.hrv => 'ms',
   'pnn' when record.metric == HealthMetric.hrv => '%',
   'heartRate' when record.metric == HealthMetric.hrv => 'bpm',

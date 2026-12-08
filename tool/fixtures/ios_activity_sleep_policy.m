@@ -68,6 +68,10 @@ int main(void) { @autoreleasepool {
     NSArray *proRows = SRW9ProHistoryResult(@"syncHealthData", @[sleep, pressure, ecg, otherTarget, manualEcg], @"target", proMetrics);
     check(proRows.count == 3);
     check([proRows[1][@"values"] isEqual:pressure[@"values"]]);
+    check([proRows[1][@"deviceId"] isEqual:@"veepoo:target"]);
+    check([proRows[1][@"sourceModel"] isEqual:@"SD-Watch-W9Pro"]);
+    check([proRows[1][@"sourceVendor"] isEqual:@"veepoo"]);
+    check([proRows[1][@"sourceDeviceCategory"] isEqual:@"watch"]);
     check([proRows[2][@"samples"] isEqual:ecg[@"samples"]]);
     check(proRows[2][@"values"][@"deviceAbnormalFlags"] == nil);
     check([SRActivitySleepResult(@"syncHealthData", @[pressure, ecg]) count] == 0);

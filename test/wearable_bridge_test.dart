@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saydian_app/domain/models.dart';
+import 'package:saydian_app/domain/read_only_health_features.dart';
+import 'package:saydian_app/domain/wellness_release_policy.dart';
 import 'package:saydian_app/services/wearable_bridge.dart';
 
 void main() {
@@ -233,6 +235,77 @@ void main() {
       expect(records.single.values['averageTimeInterval'], 410);
       expect(records.single.samples, isEmpty);
       expect(records.single.rawVersion, 1);
+    },
+  );
+
+  test(
+    'decodes the native iOS Veepoo history for the verified W9 Pro',
+    () async {
+      final features = ReadOnlyHealthFeatures();
+      final bridge = VeepooIosWearableBridge(
+        methods: methods,
+        healthReleasePolicy: WellnessReleasePolicy(
+          enabled: true,
+          readOnlyFeatures: features,
+        ),
+      );
+      const watch = {
+        'deviceId': 'veepoo:verified-device',
+        'sourceModel': 'SD-Watch-W9Pro',
+        'sourceVendor': 'veepoo',
+        'sourceDeviceCategory': 'watch',
+        'source': 'wearable',
+        'origin': 'watch_history',
+        'measuredAt': '2026-12-08T06:30:00Z',
+      };
+      const pressure = {
+        ...watch,
+        'id': 'pressure',
+        'type': 'blood_pressure',
+        'values': {'systolic': 120, 'diastolic': 80},
+      };
+      const ecg = {
+        ...watch,
+        'id': 'ecg',
+        'type': 'ecg',
+        'rawVersion': 2,
+        'values': {'meanHeartRate': 72, 'sampleFrequency': 250, 'risk': 1},
+        'samples': [0.05, 0.11, -0.08],
+      };
+      const heart = {
+        ...watch,
+        'id': 'heart',
+        'type': 'heart_rate',
+        'values': {'value': 72},
+      };
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(methods, (call) async {
+            if (call.method != 'syncHealthData') return null;
+            return [
+              pressure,
+              ecg,
+              heart,
+              {...ecg, 'id': 'manual', 'origin': 'app_measurement'},
+              {...pressure, 'id': 'base-model', 'sourceModel': 'SD-Watch-W9S'},
+              {...ecg, 'id': 'raw-identifier', 'deviceId': 'verified-device'},
+              {...pressure, 'id': 'other-vendor', 'sourceVendor': 'qring'},
+            ];
+          });
+
+      final beforeGrant = await bridge.syncHealthData();
+      expect(beforeGrant.map((record) => record.id), ['pressure', 'ecg']);
+      expect(beforeGrant.first.values, pressure['values']);
+      expect(beforeGrant.last.samples, ecg['samples']);
+      expect(beforeGrant.last.values, {
+        'meanHeartRate': 72,
+        'sampleFrequency': 250,
+      });
+      features.replace({HealthMetric.heartRate}, const Duration(minutes: 1));
+      expect((await bridge.syncHealthData()).map((record) => record.id), [
+        'heart',
+        'pressure',
+        'ecg',
+      ]);
     },
   );
 

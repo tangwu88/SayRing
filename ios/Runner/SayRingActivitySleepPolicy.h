@@ -243,9 +243,13 @@ static inline id _Nullable SRW9ProHistoryResult(NSString *method, id _Nullable s
             [identifier caseInsensitiveCompare:routeID] != NSOrderedSame || ![item[@"source"] isEqual:@"wearable"] ||
             ![item[@"origin"] isEqual:@"watch_history"] || ![item[@"values"] isKindOfClass:NSDictionary.class]) continue;
         NSMutableDictionary *record = [SRActivitySleepKeepFields(item, @[
-            @"id", @"type", @"unit", @"measuredAt", @"timezone", @"deviceId", @"firmwareVersion",
+            @"id", @"type", @"unit", @"measuredAt", @"timezone", @"firmwareVersion",
             @"quality", @"source", @"origin", @"rawVersion"
         ]) mutableCopy];
+        record[@"deviceId"] = [@"veepoo:" stringByAppendingString:routeID];
+        record[@"sourceVendor"] = @"veepoo";
+        record[@"sourceDeviceCategory"] = @"watch";
+        record[@"sourceModel"] = @"SD-Watch-W9Pro";
         if ([metric isEqualToString:@"blood_pressure"]) {
             record[@"values"] = SRActivitySleepKeepFields(item[@"values"], @[@"systolic", @"diastolic", @"pulse"]);
         } else {

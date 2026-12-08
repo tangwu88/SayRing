@@ -29,7 +29,7 @@ WearableBridge createProductionWearableBridge({
   veepoo:
       veepoo ??
       (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
-          ? VeepooIosWearableBridge()
+          ? VeepooIosWearableBridge(healthReleasePolicy: healthReleasePolicy)
           : MethodChannelWearableBridge()),
   yucheng:
       yucheng ??
