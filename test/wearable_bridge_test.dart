@@ -286,7 +286,7 @@ void main() {
               ecg,
               heart,
               {...ecg, 'id': 'manual', 'origin': 'app_measurement'},
-              {...pressure, 'id': 'base-model', 'sourceModel': 'SD-Watch-W9S'},
+              {...pressure, 'id': 'base-model', 'sourceModel': 'SD-Watch-W90'},
               {...ecg, 'id': 'raw-identifier', 'deviceId': 'verified-device'},
               {...pressure, 'id': 'other-vendor', 'sourceVendor': 'qring'},
             ];

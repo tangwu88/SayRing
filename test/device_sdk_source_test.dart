@@ -322,7 +322,13 @@ void main() {
       source,
       contains('guard samples.count > 1, hasConvertedSignal else'),
     );
-    expect(source, contains('emit("measurementProgress", progressPayload)'));
+    expect(
+      source,
+      contains(
+        'emitW9Measurement("measurementProgress", progressPayload, request: request)',
+      ),
+    );
+    expect(source, contains('guard ownsW9Measurement(request)'));
     expect(source, contains('case .start, .testing, .notLead:'));
     expect(
       source,

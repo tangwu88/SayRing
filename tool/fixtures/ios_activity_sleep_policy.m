@@ -60,12 +60,20 @@ int main(void) { @autoreleasepool {
     NSMutableDictionary *manualEcg = [ecg mutableCopy];
     manualEcg[@"origin"] = @"app_measurement";
     NSArray *proMetrics = @[@"blood_pressure", @"ecg"];
-    NSDictionary *proCaps = SRW9ProHistoryResult(@"getCapabilities", caps, @"target", proMetrics);
+    NSDictionary *proCaps = SRW9HealthResult(@"getCapabilities", caps, @"target", @"SD-Watch-W9Pro", proMetrics, @[]);
     check([proCaps[@"metrics"] isEqual:@[@"steps", @"sleep", @"blood_pressure", @"ecg"]]);
     check([proCaps[@"historyMetrics"] isEqual:@[@"sleep", @"blood_pressure", @"ecg"]]);
     check([proCaps[@"manualMetrics"] count] == 0);
+    NSMutableDictionary *proManual = [caps mutableCopy];
+    proManual[@"manualMetrics"] = @[@"blood_pressure", @"ecg", @"blood_glucose"];
+    proCaps = SRW9HealthResult(@"getCapabilities", proManual, @"target", @"SD-Watch-W9Pro", proMetrics, proMetrics);
+    check([proCaps[@"manualMetrics"] isEqual:proMetrics]);
+    proCaps = SRW9HealthResult(@"getCapabilities", proManual, @"target", @"SD-Watch-W9Pro", proMetrics, @[@"ecg", @"blood_glucose"]);
+    check([proCaps[@"manualMetrics"] isEqual:@[@"ecg"]]);
     check(!SRActivitySleepCommandAllowed(@"startMeasurement", @{@"metric": @"ecg"}));
-    NSArray *proRows = SRW9ProHistoryResult(@"syncHealthData", @[sleep, pressure, ecg, otherTarget, manualEcg], @"target", proMetrics);
+    check(!SRActivitySleepCommandAllowed(@"startMeasurement", @{@"metric": @"blood_pressure"}));
+    check(!SRActivitySleepCommandAllowed(@"setW9Measurement", @{@"metric": @"ecg"}));
+    NSArray *proRows = SRW9HealthResult(@"syncHealthData", @[sleep, pressure, ecg, otherTarget, manualEcg], @"target", @"SD-Watch-W9Pro", proMetrics, @[]);
     check(proRows.count == 3);
     check([proRows[1][@"values"] isEqual:pressure[@"values"]]);
     check([proRows[1][@"deviceId"] isEqual:@"veepoo:target"]);
@@ -75,7 +83,32 @@ int main(void) { @autoreleasepool {
     check([proRows[2][@"samples"] isEqual:ecg[@"samples"]]);
     check(proRows[2][@"values"][@"deviceAbnormalFlags"] == nil);
     check([SRActivitySleepResult(@"syncHealthData", @[pressure, ecg]) count] == 0);
-    check([SRW9ProHistoryResult(@"syncHealthData", @[pressure, ecg], @"target", @[@"ecg"]) count] == 1);
+    check([SRW9HealthResult(@"syncHealthData", @[pressure, ecg], @"target", @"SD-Watch-W9Pro", @[@"ecg"], @[]) count] == 1);
+    NSDictionary *liveEcg = SRW9MeasurementEvent(@"healthRecord", manualEcg, @"target", @"SD-Watch-W9Pro", proMetrics, 17);
+    check([liveEcg[@"deviceId"] isEqual:@"veepoo:target"]);
+    check([liveEcg[@"w9MeasurementId"] isEqual:@17]);
+    check([liveEcg[@"origin"] isEqual:@"app_measurement"]);
+    check([liveEcg[@"samples"] isEqual:manualEcg[@"samples"]]);
+    check(liveEcg[@"values"][@"deviceAbnormalFlags"] == nil);
+    check(SRActivitySleepEvent(@"healthRecord", manualEcg) == nil);
+    check(SRW9MeasurementEvent(@"healthRecord", manualEcg, @"different", @"SD-Watch-W9Pro", proMetrics, 17) == nil);
+    check(SRW9MeasurementEvent(@"healthRecord", manualEcg, @"target", @"SD-Watch-W9Pro", @[@"blood_pressure"], 17) == nil);
+    check(SRW9MeasurementEvent(@"healthRecord", ecg, @"target", @"SD-Watch-W9Pro", proMetrics, 17) == nil);
+    check(SRW9MeasurementEvent(@"healthRecord", manualEcg, @"target", @"SD-Watch-W9Pro", proMetrics, 0) == nil);
+    NSDictionary *progress = @{
+        @"deviceId": @"target", @"metric": @"blood_pressure", @"progress": @37, @"unexpected": @"raw"
+    };
+    NSDictionary *liveProgress = SRW9MeasurementEvent(@"measurementProgress", progress, @"target", @"SD-Watch-W9Pro", proMetrics, 18);
+    check([liveProgress isEqual:@{
+        @"deviceId": @"veepoo:target", @"metric": @"blood_pressure", @"progress": @37, @"w9MeasurementId": @18
+    }]);
+    check(SRActivitySleepEvent(@"measurementProgress", progress) == nil);
+    check(SRW9MeasurementEvent(@"measurementProgress", progress, @"target", @"SD-Watch-W9Pro", @[@"ecg"], 18) == nil);
+    NSDictionary *measurementError = @{
+        @"deviceId": @"target", @"metric": @"ecg", @"code": @"MEASUREMENT_FAILED", @"message": @"test"
+    };
+    check([SRW9MeasurementEvent(@"error", measurementError, @"target", @"SD-Watch-W9Pro", proMetrics, 18)[@"code"] isEqual:@"MEASUREMENT_FAILED"]);
+    check(SRW9MeasurementEvent(@"healthDataReady", progress, @"target", @"SD-Watch-W9Pro", proMetrics, 18) == nil);
     check(SRActivitySleepEvent(@"healthRecord", heart) == nil);
     check(SRActivitySleepEvent(@"measurementProgress", @{@"metric":@"heart_rate"}) == nil);
     check(SRActivitySleepEvent(@"healthDataReady", @{@"metric":@"ecg"}) == nil);

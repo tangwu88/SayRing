@@ -1833,8 +1833,8 @@ _HomeMetricStatus _homeMetricStatus(
   HealthRecord? record,
 ) {
   if (record == null) return _HomeMetricStatus.noData;
-  if (WellnessReleasePolicy.w9ProHistoryMetrics.contains(record.metric) &&
-      controller.healthReleasePolicy.isCurrentW9ProHistory(record)) {
+  if (WellnessReleasePolicy.watchMeasurementMetrics.contains(record.metric) &&
+      controller.healthReleasePolicy.isCurrentWatchMeasurementRecord(record)) {
     return _HomeMetricStatus.recorded;
   }
   final quality = record.quality.toLowerCase();

@@ -24,10 +24,18 @@ class WellnessReleasePolicy {
   final String? deviceId;
   final String? deviceName;
   bool get isU19 => deviceId?.startsWith('urion:') == true;
-  bool get readsW9ProHistory =>
-      enabled &&
-      deviceId?.startsWith('veepoo:') == true &&
-      WearableSdkSource.isW9ProName(deviceName ?? '');
+  WearableSdkSource? get _scopedWatch {
+    if (!enabled) return null;
+    final name = deviceName ?? '';
+    final family = WearableSdkSource.watchFamilyForName(name);
+    if (family != WearableSdkSource.yucheng &&
+        family != WearableSdkSource.veepoo) {
+      return null;
+    }
+    return deviceId?.startsWith('${family!.name}:') == true ? family : null;
+  }
+
+  bool get hasWatchMeasurementScope => _scopedWatch != null;
 
   WellnessReleasePolicy forDevice(String? id, {String? name}) =>
       WellnessReleasePolicy(
@@ -46,7 +54,7 @@ class WellnessReleasePolicy {
     HealthMetric.sleep,
   };
 
-  static const w9ProHistoryMetrics = <HealthMetric>{
+  static const watchMeasurementMetrics = <HealthMetric>{
     HealthMetric.bloodPressure,
     HealthMetric.ecg,
   };
@@ -70,7 +78,7 @@ class WellnessReleasePolicy {
           ...(isU19
               ? u19Features?.readMetrics ?? const <HealthMetric>{}
               : readOnlyFeatures?.metrics ?? const <HealthMetric>{}),
-          if (readsW9ProHistory) ...w9ProHistoryMetrics,
+          if (hasWatchMeasurementScope) ...watchMeasurementMetrics,
         }
       : null;
 
@@ -79,6 +87,7 @@ class WellnessReleasePolicy {
 
   bool allowsManualMeasurement(HealthMetric metric) =>
       !enabled ||
+      (hasWatchMeasurementScope && watchMeasurementMetrics.contains(metric)) ||
       (allowsMetric(metric) &&
           (isU19
                   ? u19Features?.manualMetrics.contains(metric)
@@ -144,8 +153,9 @@ class WellnessReleasePolicy {
 
   HealthRecord? projectRecord(HealthRecord record) {
     if (!enabled) return record;
-    if (readsW9ProHistory && w9ProHistoryMetrics.contains(record.metric)) {
-      if (!isCurrentW9ProHistory(record)) return null;
+    if (hasWatchMeasurementScope &&
+        watchMeasurementMetrics.contains(record.metric)) {
+      if (!isCurrentWatchMeasurementRecord(record)) return null;
       return record.copyWith(
         values: projectValues(record.metric, record.values),
         samples: record.metric == HealthMetric.ecg && record.rawVersion >= 2
@@ -171,12 +181,14 @@ class WellnessReleasePolicy {
     );
   }
 
-  bool isCurrentW9ProHistory(HealthRecord record) =>
-      readsW9ProHistory &&
+  bool isCurrentWatchMeasurementRecord(HealthRecord record) =>
+      hasWatchMeasurementScope &&
       record.deviceId == deviceId &&
       record.source == MeasurementSource.wearable &&
-      record.origin == MeasurementOrigin.watchHistory &&
-      record.sourceVendor == 'veepoo' &&
+      watchMeasurementMetrics.contains(record.metric) &&
+      (record.origin == MeasurementOrigin.watchHistory ||
+          record.origin == MeasurementOrigin.appMeasurement) &&
+      record.sourceVendor == _scopedWatch?.name &&
       record.sourceDeviceCategory == 'watch';
 
   SleepTimeline projectTimeline(SleepTimeline timeline) {

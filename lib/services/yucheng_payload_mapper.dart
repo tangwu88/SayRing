@@ -13,6 +13,7 @@ class YuchengPayloadMapper {
   static DeviceCapabilities capabilities(
     Map<String, Object?> f, {
     bool activitySleepOnly = false,
+    bool watchMeasurements = false,
   }) {
     final metrics = <HealthMetric>{};
     if (f['isSupportStep'] == true) {
@@ -37,6 +38,9 @@ class YuchengPayloadMapper {
       metrics.add(HealthMetric.bloodGlucose);
     }
     if (f['isSupportHRV'] == true) metrics.add(HealthMetric.hrv);
+    if (watchMeasurements && f['isSupportRealTimeECG'] == true) {
+      metrics.add(HealthMetric.ecg);
+    }
     final manualMetrics = <HealthMetric>{};
     void addManual(String key, HealthMetric metric) {
       if (f[key] == true) manualMetrics.add(metric);
@@ -56,6 +60,12 @@ class YuchengPayloadMapper {
       'isSupportStartBloodGlucoseMeasurement',
       HealthMetric.bloodGlucose,
     );
+    if (watchMeasurements) {
+      addManual('isSupportRealTimeECG', HealthMetric.ecg);
+      if (manualMetrics.contains(HealthMetric.bloodPressure)) {
+        metrics.add(HealthMetric.bloodPressure);
+      }
+    }
     final features = <DeviceFeature>{};
     void add(String key, DeviceFeature feature) {
       if (f[key] == true) features.add(feature);
@@ -89,11 +99,19 @@ class YuchengPayloadMapper {
     if (f['isSupportMountaineering'] == true) {
       sportModes.add(SportMode.mountaineering);
     }
+    final allowedWatch = watchMeasurements
+        ? WellnessReleasePolicy.watchMeasurementMetrics
+        : const <HealthMetric>{};
     return DeviceCapabilities(
       metrics: activitySleepOnly
-          ? metrics.intersection(WellnessReleasePolicy.activitySleepMetrics)
+          ? metrics.intersection({
+              ...WellnessReleasePolicy.activitySleepMetrics,
+              ...allowedWatch,
+            })
           : metrics,
-      manualMetrics: activitySleepOnly ? const {} : manualMetrics,
+      manualMetrics: activitySleepOnly
+          ? manualMetrics.intersection(allowedWatch)
+          : manualMetrics,
       sportModes: sportModes,
       features: features,
       integratedFeatures: features.intersection(implementedFeatures),

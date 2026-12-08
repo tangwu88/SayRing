@@ -346,6 +346,77 @@ void main() {
   });
 
   test(
+    'W9 Pro manual records require an active operation and the exact watch',
+    () async {
+      const watch = DeviceInfo(id: 'veepoo:SYNTHETIC', name: 'SD-Watch-W9Pro');
+      final fixture = await setup(
+        connect: true,
+        policy: manualPolicy(),
+        target: watch,
+      );
+      final controller = fixture.controller;
+      controller.capabilities = const DeviceCapabilities(
+        metrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+        manualMetrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+      );
+      for (final metric in [HealthMetric.bloodPressure, HealthMetric.ecg]) {
+        expect(await controller.startMeasurement(metric), isTrue);
+        HealthRecord reading(
+          String name, {
+          String? deviceId,
+          MeasurementOrigin origin = MeasurementOrigin.appMeasurement,
+          DateTime? at,
+        }) => _record('$name-${metric.name}', metric, at: at ?? DateTime.now())
+            .copyWith(
+              deviceId: deviceId ?? watch.id,
+              sourceVendor: 'veepoo',
+              sourceDeviceCategory: 'watch',
+              origin: origin,
+              values: metric == HealthMetric.bloodPressure
+                  ? const {'systolic': 120, 'diastolic': 78}
+                  : const {'meanHeartRate': 70, 'sampleFrequency': 250},
+              samples: metric == HealthMetric.ecg
+                  ? List.generate(600, (i) => ((i % 25) - 12) / 100)
+                  : const [],
+              rawVersion: metric == HealthMetric.ecg ? 2 : 1,
+            );
+        void emit(HealthRecord record) => fixture.ring.emitter.add(
+          WearableEvent(type: 'healthRecord', payload: record.toJson()),
+        );
+        emit(reading('other', deviceId: 'veepoo:OTHER'));
+        emit(
+          reading(
+            'passive',
+            origin: MeasurementOrigin.watchHistory,
+            at: DateTime.now().subtract(const Duration(minutes: 1)),
+          ),
+        );
+        await _settle();
+        expect(controller.measurementResult, isNull);
+        expect(controller.activeMeasurementMetric, metric);
+        final completed = reading('live');
+        emit(completed);
+        await _settle();
+        expect(controller.measurementResult?.id, completed.id);
+        expect(controller.measurementResult?.samples, completed.samples);
+        expect(controller.activeMeasurementMetric, isNull);
+        emit(reading('late'));
+        await _settle();
+        final saved = (await fixture.store.recent()).map((record) => record.id);
+        expect(saved, contains(completed.id));
+        expect(saved, isNot(contains('late-${metric.name}')));
+        expect(saved, isNot(contains('other-${metric.name}')));
+      }
+      expect(
+        fixture.api.uploads.where(
+          (record) => record.metric == HealthMetric.ecg,
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'old physiology is inaccessible without deleting stored history',
     () async {
       final fixture = await setup();

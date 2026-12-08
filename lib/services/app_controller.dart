@@ -2089,9 +2089,11 @@ class AppController extends ChangeNotifier {
     final policy = healthReleasePolicy;
     for (final record in healthRecords) {
       if (!policy.allowsMetric(record.metric)) continue;
-      if (policy.readsW9ProHistory &&
-          WellnessReleasePolicy.w9ProHistoryMetrics.contains(record.metric) &&
-          !policy.isCurrentW9ProHistory(record)) {
+      if (policy.hasWatchMeasurementScope &&
+          WellnessReleasePolicy.watchMeasurementMetrics.contains(
+            record.metric,
+          ) &&
+          !policy.isCurrentWatchMeasurementRecord(record)) {
         continue;
       }
       if (record.metric == HealthMetric.sleep &&
@@ -2243,7 +2245,13 @@ class AppController extends ChangeNotifier {
       _currentRingAllowsMetric(metric) &&
       connectedDevice != null &&
       _hasResolvedDeviceCapabilities &&
-      capabilities?.supportsManualMeasurement(metric) == true;
+      _supportsManualHealthMetric(metric);
+
+  bool _supportsManualHealthMetric(HealthMetric metric) =>
+      healthReleasePolicy.hasWatchMeasurementScope &&
+          WellnessReleasePolicy.watchMeasurementMetrics.contains(metric)
+      ? capabilities?.manualMetrics?.contains(metric) == true
+      : capabilities?.supportsManualMeasurement(metric) == true;
 
   List<Map<String, Object?>> get pendingCareInvitations =>
       careInvitations.where(_isPendingCareInvitation).toList(growable: false);
@@ -5556,7 +5564,7 @@ class AppController extends ChangeNotifier {
       return reject('请先连接戒指');
     }
     if (!_currentRingAllowsMetric(metric) ||
-        !(capabilities?.supportsManualMeasurement(metric) ?? false)) {
+        !_supportsManualHealthMetric(metric)) {
       return reject('当前设备不支持${metric.label}测量');
     }
     if (isDeviceHistorySyncing) {
@@ -5939,8 +5947,8 @@ class AppController extends ChangeNotifier {
     final policy = healthReleasePolicy;
     if (!policy.allowsMetric(metric)) return const [];
     final watchId =
-        policy.readsW9ProHistory &&
-            WellnessReleasePolicy.w9ProHistoryMetrics.contains(metric)
+        policy.hasWatchMeasurementScope &&
+            WellnessReleasePolicy.watchMeasurementMetrics.contains(metric)
         ? policy.deviceId
         : null;
     final generation = _sessionGeneration;
@@ -5983,6 +5991,9 @@ class AppController extends ChangeNotifier {
     measurementErrorMessage =
         connectedDevice?.sdkSource == WearableSdkSource.urion
         ? '未收到新的测量结果，请先确认手表已结束测量'
+        : healthReleasePolicy.hasWatchMeasurementScope &&
+              WellnessReleasePolicy.watchMeasurementMetrics.contains(metric)
+        ? '长时间未收到有效结果，请戴好手表后重试'
         : '长时间未检测到有效结果，请确认戒指已贴合手指后重新测量';
     errorMessage = measurementErrorMessage;
     if (deviceState == DeviceConnectionState.measuring) {

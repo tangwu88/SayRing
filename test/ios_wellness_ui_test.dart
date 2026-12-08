@@ -156,6 +156,90 @@ void main() {
     expect(find.byKey(const ValueKey('health-metric-ecg')), findsNothing);
   });
 
+  testWidgets('W9 Pro measurement follows capability and wearer confirmation', (
+    tester,
+  ) async {
+    final controller = _controller();
+    addTearDown(controller.dispose);
+    controller.connectedDevice = const DeviceInfo(
+      id: 'veepoo:synthetic-watch',
+      name: 'SD-Watch-W9Pro',
+    );
+    controller.deviceCapabilityState = DeviceCapabilityState.ready;
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+    );
+    await _pump(
+      tester,
+      HealthHistoryPage(controller: controller, metric: HealthMetric.ecg),
+    );
+    expect(find.byKey(const Key('health-measure-ecg')), findsNothing);
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+      manualMetrics: {HealthMetric.ecg},
+    );
+    await _pump(
+      tester,
+      HealthHistoryPage(
+        controller: controller,
+        metric: HealthMetric.bloodPressure,
+      ),
+    );
+    expect(
+      find.byKey(const Key('health-measure-blood_pressure')),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('sync-watch-blood-pressure')), findsOneWidget);
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+      manualMetrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+    );
+    await _pump(tester, AllHealthDataPage(controller: controller));
+    expect(find.textContaining('校准'), findsNothing);
+    for (final (metric, locale, hint) in [
+      (
+        HealthMetric.bloodPressure,
+        const Locale('zh'),
+        '戴好手表，放松并保持手臂静止。若表带充气时感到不适，请结束测量。',
+      ),
+      (
+        HealthMetric.ecg,
+        const Locale('en'),
+        'Wear your watch snugly and keep a finger from your other hand on the ECG electrode.',
+      ),
+    ]) {
+      if (metric == HealthMetric.ecg) {
+        controller.connectedDevice = const DeviceInfo(
+          id: 'yucheng:synthetic-watch',
+          name: 'W8 Ultra-R',
+        );
+      }
+      await _pump(
+        tester,
+        HealthHistoryPage(
+          key: ValueKey(metric),
+          controller: controller,
+          metric: metric,
+        ),
+        locale: locale,
+      );
+      await tester.tap(find.byKey(Key('health-measure-${metric.wireName}')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(
+        find.byKey(const Key('watch-measurement-confirmation')),
+        findsOneWidget,
+      );
+      expect(find.text(hint), findsOneWidget);
+      expect(controller.activeMeasurementMetric, isNull);
+      await tester.tap(
+        find.text(locale.languageCode == 'zh' ? '取消' : 'Cancel'),
+      );
+      await tester.pumpAndSettle();
+      expect(controller.activeMeasurementMetric, isNull);
+    }
+  });
+
   testWidgets('home and all-data hide old physiology while keeping activity', (
     tester,
   ) async {

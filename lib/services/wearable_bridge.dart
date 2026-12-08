@@ -703,6 +703,18 @@ class VeepooIosWearableBridge extends MethodChannelWearableBridge
 
   final WellnessReleasePolicy? healthReleasePolicy;
 
+  Future<void> setW9Measurement(
+    HealthMetric metric, {
+    required String expectedDeviceId,
+    required int measurementId,
+    required bool start,
+  }) => _invokeOperation<void>('setW9Measurement', {
+    'metric': metric.wireName,
+    'expectedDeviceId': expectedDeviceId,
+    'measurementId': measurementId,
+    'start': start,
+  });
+
   @override
   List<HealthRecord> _parseSyncedHealthRecords(List<Object?> values) {
     final policy = (healthReleasePolicy ?? wearableHealthReleasePolicy)
@@ -716,7 +728,7 @@ class VeepooIosWearableBridge extends MethodChannelWearableBridge
       ...records,
       for (final row in values.whereType<Map<Object?, Object?>>())
         // These fields are set by native code only after matching the live
-        // W9 Pro and the record to the same connection. The router rechecks it.
+        // W9-series watch and the record to the same connection. The router rechecks it.
         if (row case {
           'type': 'blood_pressure' || 'ecg',
           'deviceId': final String deviceId,

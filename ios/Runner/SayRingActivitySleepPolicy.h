@@ -215,53 +215,95 @@ static inline id _Nullable SRActivitySleepResult(NSString *method, id _Nullable 
     return source;
 }
 
-// Only the Veepoo adapter calls this with the live, handshaken W9 Pro target
-// and its supported history metrics. The generic read/manual catalogues stay separate.
-static inline id _Nullable SRW9ProHistoryResult(NSString *method, id _Nullable source,
-                                               NSString *routeID, NSArray<NSString *> *historyMetrics) {
+static inline BOOL SRW9MetricAllowed(id metric, NSArray<NSString *> *supported) {
+    return [metric isKindOfClass:NSString.class] &&
+        [@[@"blood_pressure", @"ecg"] containsObject:metric] && [supported containsObject:metric];
+}
+
+static inline BOOL SRW9DeviceMatches(id identifier, NSString *routeID) {
+    return routeID.length && [identifier isKindOfClass:NSString.class] &&
+        [identifier caseInsensitiveCompare:routeID] == NSOrderedSame;
+}
+
+static inline NSDictionary *_Nullable SRW9Record(id item, NSString *routeID, NSString *model,
+                                                     NSArray<NSString *> *supported, NSString *origin) {
+    if (![item isKindOfClass:NSDictionary.class] || !SRW9MetricAllowed(item[@"type"], supported) ||
+        !SRW9DeviceMatches(item[@"deviceId"], routeID) || ![item[@"source"] isEqual:@"wearable"] ||
+        ![item[@"origin"] isEqual:origin] || ![item[@"values"] isKindOfClass:NSDictionary.class]) return nil;
+    NSMutableDictionary *record = [SRActivitySleepKeepFields(item, @[
+        @"id", @"type", @"unit", @"measuredAt", @"timezone", @"firmwareVersion",
+        @"quality", @"source", @"origin", @"rawVersion"
+    ]) mutableCopy];
+    record[@"deviceId"] = [@"veepoo:" stringByAppendingString:routeID];
+    record[@"sourceVendor"] = @"veepoo";
+    record[@"sourceDeviceCategory"] = @"watch";
+    record[@"sourceModel"] = model;
+    if ([item[@"type"] isEqualToString:@"blood_pressure"]) {
+        record[@"values"] = SRActivitySleepKeepFields(item[@"values"], @[@"systolic", @"diastolic", @"pulse"]);
+    } else {
+        record[@"values"] = SRActivitySleepKeepFields(item[@"values"], @[
+            @"meanHeartRate", @"averageHRV", @"averageTimeInterval", @"sampleFrequency"
+        ]);
+        if ([item[@"rawVersion"] isKindOfClass:NSNumber.class] && [item[@"rawVersion"] integerValue] >= 2 &&
+            [item[@"samples"] isKindOfClass:NSArray.class]) record[@"samples"] = item[@"samples"];
+    }
+    return record;
+}
+
+// Only the handshaken Veepoo W9-series watch can supply these separate capability lists.
+static inline id _Nullable SRW9HealthResult(NSString *method, id _Nullable source,
+                                               NSString *routeID, NSString *model,
+                                               NSArray<NSString *> *historyMetrics,
+                                               NSArray<NSString *> *manualMetrics) {
     id projected = SRActivitySleepResult(method, source);
-    if (!routeID.length || !historyMetrics.count) return projected;
-    NSMutableArray<NSString *> *supported = [NSMutableArray array];
-    for (NSString *metric in @[@"blood_pressure", @"ecg"])
-        if ([historyMetrics containsObject:metric]) [supported addObject:metric];
+    if (!routeID.length) return projected;
     if ([method isEqualToString:@"getCapabilities"] && [projected isKindOfClass:NSDictionary.class] &&
         [projected[@"resolved"] isEqual:@YES]) {
         NSMutableDictionary *capabilities = [projected mutableCopy];
         NSArray *base = capabilities[@"metrics"] ?: @[];
         NSArray *history = capabilities[@"historyMetrics"] ?: base;
+        NSMutableArray *supported = [NSMutableArray array];
+        NSMutableArray *manual = [capabilities[@"manualMetrics"] mutableCopy];
+        for (NSString *metric in @[@"blood_pressure", @"ecg"]) {
+            if ([historyMetrics containsObject:metric]) [supported addObject:metric];
+            if ([manualMetrics containsObject:metric] && [historyMetrics containsObject:metric] &&
+                [source[@"manualMetrics"] isKindOfClass:NSArray.class] &&
+                [source[@"manualMetrics"] containsObject:metric]) [manual addObject:metric];
+        }
         capabilities[@"metrics"] = [base arrayByAddingObjectsFromArray:supported];
         capabilities[@"historyMetrics"] = [history arrayByAddingObjectsFromArray:supported];
+        capabilities[@"manualMetrics"] = manual;
         return capabilities;
     }
     if (![method isEqualToString:@"syncHealthData"] || ![source isKindOfClass:NSArray.class]) return projected;
     NSMutableArray *records = [projected mutableCopy];
     for (id item in source) {
-        if (![item isKindOfClass:NSDictionary.class]) continue;
-        NSString *metric = item[@"type"], *identifier = item[@"deviceId"];
-        if (![metric isKindOfClass:NSString.class] || ![supported containsObject:metric] ||
-            ![identifier isKindOfClass:NSString.class] ||
-            [identifier caseInsensitiveCompare:routeID] != NSOrderedSame || ![item[@"source"] isEqual:@"wearable"] ||
-            ![item[@"origin"] isEqual:@"watch_history"] || ![item[@"values"] isKindOfClass:NSDictionary.class]) continue;
-        NSMutableDictionary *record = [SRActivitySleepKeepFields(item, @[
-            @"id", @"type", @"unit", @"measuredAt", @"timezone", @"firmwareVersion",
-            @"quality", @"source", @"origin", @"rawVersion"
-        ]) mutableCopy];
-        record[@"deviceId"] = [@"veepoo:" stringByAppendingString:routeID];
-        record[@"sourceVendor"] = @"veepoo";
-        record[@"sourceDeviceCategory"] = @"watch";
-        record[@"sourceModel"] = @"SD-Watch-W9Pro";
-        if ([metric isEqualToString:@"blood_pressure"]) {
-            record[@"values"] = SRActivitySleepKeepFields(item[@"values"], @[@"systolic", @"diastolic", @"pulse"]);
-        } else {
-            record[@"values"] = SRActivitySleepKeepFields(item[@"values"], @[
-                @"meanHeartRate", @"averageHRV", @"averageTimeInterval", @"sampleFrequency"
-            ]);
-            if ([item[@"rawVersion"] isKindOfClass:NSNumber.class] && [item[@"rawVersion"] integerValue] >= 2 &&
-                [item[@"samples"] isKindOfClass:NSArray.class]) record[@"samples"] = item[@"samples"];
-        }
-        [records addObject:record];
+        NSDictionary *record = SRW9Record(item, routeID, model, historyMetrics, @"watch_history");
+        if (record) [records addObject:record];
     }
     return records;
+}
+
+static inline NSDictionary *_Nullable SRW9MeasurementEvent(NSString *type, NSDictionary *payload,
+                                                               NSString *routeID, NSString *model,
+                                                               NSArray<NSString *> *manualMetrics,
+                                                               NSInteger measurementID) {
+    if (measurementID <= 0 || !SRW9DeviceMatches(payload[@"deviceId"], routeID)) return nil;
+    NSMutableDictionary *event;
+    if ([type isEqual:@"healthRecord"]) {
+        event = [SRW9Record(payload, routeID, model, manualMetrics, @"app_measurement") mutableCopy];
+    } else if (SRW9MetricAllowed(payload[@"metric"], manualMetrics) &&
+               ([type isEqual:@"measurementProgress"] || [type isEqual:@"error"])) {
+        event = [SRActivitySleepKeepFields(payload, @[
+            @"metric", @"progress", @"wear", @"deviceState", @"frequency", @"samples", @"code", @"message"
+        ]) mutableCopy];
+    } else {
+        return nil;
+    }
+    if (!event) return nil;
+    event[@"deviceId"] = [@"veepoo:" stringByAppendingString:routeID];
+    event[@"w9MeasurementId"] = @(measurementID);
+    return event;
 }
 
 static inline NSDictionary *_Nullable SRActivitySleepEvent(NSString *type, NSDictionary *payload) {

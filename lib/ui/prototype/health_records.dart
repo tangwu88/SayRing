@@ -232,10 +232,11 @@ class _HealthRecordDetailPageState extends State<HealthRecordDetailPage> {
       return const WellnessReleaseUnavailablePage();
     }
     final policy = controller.healthReleasePolicy;
-    final w9ProHistoryOnly =
-        policy.readsW9ProHistory &&
-        WellnessReleasePolicy.w9ProHistoryMetrics.contains(record.metric);
-    if (w9ProHistoryOnly && !policy.isCurrentW9ProHistory(record)) {
+    final watchMeasurementRecord =
+        policy.hasWatchMeasurementScope &&
+        WellnessReleasePolicy.watchMeasurementMetrics.contains(record.metric);
+    if (watchMeasurementRecord &&
+        !policy.isCurrentWatchMeasurementRecord(record)) {
       return const WellnessReleaseUnavailablePage();
     }
     if (record.metric == HealthMetric.sleep && readOnly) {
@@ -283,7 +284,7 @@ class _HealthRecordDetailPageState extends State<HealthRecordDetailPage> {
     if (record.metric == HealthMetric.ecg) {
       return _EcgRecordDetailPage(
         record: record,
-        showInterpretation: !w9ProHistoryOnly,
+        showInterpretation: !watchMeasurementRecord,
       );
     }
     final time = HealthAnalysisService.displayTime(record);
@@ -305,7 +306,7 @@ class _HealthRecordDetailPageState extends State<HealthRecordDetailPage> {
         .where(
           (entry) =>
               (!controller.isWellnessOnly ||
-                  w9ProHistoryOnly ||
+                  watchMeasurementRecord ||
                   entry.key == 'value') &&
               (!isRriHrv || (entry.key != 'value' && entry.key != 'sdkFlags')),
         )

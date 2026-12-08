@@ -60,7 +60,7 @@ void main() {
   sqfliteFfiInit();
 
   test(
-    'W9 Pro history preserves scoped readings and ECG waveform only in device UI',
+    'W9 Pro preserves scoped history and manual records without clinical fields',
     () {
       const watchId = 'veepoo:exact-watch';
       final watch = policy.forDevice(watchId, name: 'SD-Watch-W9Pro');
@@ -92,23 +92,32 @@ void main() {
         isNull,
       );
       expect(
-        watch.projectRecord(
-          ecg.copyWith(origin: MeasurementOrigin.appMeasurement),
-        ),
-        isNull,
+        watch
+            .projectRecord(
+              ecg.copyWith(origin: MeasurementOrigin.appMeasurement),
+            )
+            ?.samples,
+        ecg.samples,
       );
       expect(
         watch.projectRecord(ecg.copyWith(sourceDeviceCategory: 'ring')),
         isNull,
       );
-      expect(watch.allowsManualMeasurement(HealthMetric.ecg), isFalse);
+      expect(watch.allowsManualMeasurement(HealthMetric.ecg), isTrue);
+      expect(watch.allowsManualMeasurement(HealthMetric.bloodPressure), isTrue);
+      expect(watch.allowsManualMeasurement(HealthMetric.bloodGlucose), isFalse);
       expect(
-        watch.allowsManualMeasurement(HealthMetric.bloodPressure),
-        isFalse,
+        policy
+            .forDevice(watchId, name: 'W9S')
+            .allowsManualMeasurement(HealthMetric.ecg),
+        isTrue,
       );
       expect(
-        policy.forDevice(watchId, name: 'SD-Watch-W9S').projectRecord(ecg),
-        isNull,
+        policy
+            .forDevice(watchId, name: 'SD-Watch-W9S')
+            .projectRecord(ecg)
+            ?.samples,
+        ecg.samples,
       );
       expect(
         policy
