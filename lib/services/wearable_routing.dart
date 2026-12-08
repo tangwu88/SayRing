@@ -1754,6 +1754,7 @@ class RoutedWearableBridge
           event.type == 'recoveryState' ||
           event.type == 'sleepReadStatus' ||
           event.type == 'ringInitialization' ||
+          event.type == 'capabilitiesUpdated' ||
           event.type == 'healthRecord' ||
           event.type == 'healthDataReady' ||
           event.type == 'deviceFeatureData' ||

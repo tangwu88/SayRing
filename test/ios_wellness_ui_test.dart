@@ -62,6 +62,69 @@ Future<void> _pump(WidgetTester tester, Widget page) async {
 }
 
 void main() {
+  testWidgets('W9 Pro shows supported blood pressure and ECG as history', (
+    tester,
+  ) async {
+    final controller = _controller();
+    addTearDown(controller.dispose);
+    const watch = DeviceInfo(
+      id: 'veepoo:synthetic-watch',
+      name: 'SD-Watch-W9Pro',
+    );
+    final ecg = _record(HealthMetric.ecg).copyWith(
+      deviceId: watch.id,
+      origin: MeasurementOrigin.watchHistory,
+      sourceVendor: 'veepoo',
+      sourceDeviceCategory: 'watch',
+      values: const {'meanHeartRate': 73},
+    );
+    final pressure = _record(HealthMetric.bloodPressure).copyWith(
+      deviceId: watch.id,
+      origin: MeasurementOrigin.watchHistory,
+      sourceVendor: 'veepoo',
+      sourceDeviceCategory: 'watch',
+      values: const {'systolic': 123, 'diastolic': 78},
+    );
+    controller.connectedDevice = watch;
+    controller.deviceCapabilityState = DeviceCapabilityState.ready;
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+      manualMetrics: {},
+    );
+    controller.healthRecords = [
+      pressure.copyWith(deviceId: 'veepoo:other'),
+      pressure,
+      ecg,
+    ];
+    await _pump(tester, Scaffold(body: DashboardPage(controller: controller)));
+    expect(
+      find.byKey(const ValueKey('health-metric-bloodPressure')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('health-metric-ecg')), findsOneWidget);
+    expect(
+      controller.latestByMetric[HealthMetric.bloodPressure],
+      same(pressure),
+    );
+
+    await _pump(
+      tester,
+      HealthRecordDetailPage(controller: controller, record: ecg),
+    );
+    expect(find.text('本次心电记录'), findsOneWidget);
+    expect(find.text('风险分析'), findsNothing);
+
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure},
+    );
+    await _pump(tester, Scaffold(body: DashboardPage(controller: controller)));
+    expect(
+      find.byKey(const ValueKey('health-metric-bloodPressure')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('health-metric-ecg')), findsNothing);
+  });
+
   testWidgets('home and all-data hide old physiology while keeping activity', (
     tester,
   ) async {

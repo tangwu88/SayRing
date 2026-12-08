@@ -231,6 +231,13 @@ class _HealthRecordDetailPageState extends State<HealthRecordDetailPage> {
         !controller.isMetricAvailableInRelease(record.metric)) {
       return const WellnessReleaseUnavailablePage();
     }
+    final policy = controller.healthReleasePolicy;
+    final w9ProHistoryOnly =
+        policy.readsW9ProHistory &&
+        WellnessReleasePolicy.w9ProHistoryMetrics.contains(record.metric);
+    if (w9ProHistoryOnly && !policy.isCurrentW9ProHistory(record)) {
+      return const WellnessReleaseUnavailablePage();
+    }
     if (record.metric == HealthMetric.sleep && readOnly) {
       return Scaffold(
         appBar: AppBar(
@@ -274,7 +281,10 @@ class _HealthRecordDetailPageState extends State<HealthRecordDetailPage> {
       );
     }
     if (record.metric == HealthMetric.ecg) {
-      return _EcgRecordDetailPage(record: record);
+      return _EcgRecordDetailPage(
+        record: record,
+        showInterpretation: !w9ProHistoryOnly,
+      );
     }
     final time = HealthAnalysisService.displayTime(record);
     final date =
@@ -287,7 +297,9 @@ class _HealthRecordDetailPageState extends State<HealthRecordDetailPage> {
     final values = record.values.entries
         .where(
           (entry) =>
-              (!controller.isWellnessOnly || entry.key == 'value') &&
+              (!controller.isWellnessOnly ||
+                  w9ProHistoryOnly ||
+                  entry.key == 'value') &&
               (!isRriHrv || (entry.key != 'value' && entry.key != 'sdkFlags')),
         )
         .toList(growable: false);
@@ -425,9 +437,13 @@ class _HealthRecordDetailPageState extends State<HealthRecordDetailPage> {
 }
 
 class _EcgRecordDetailPage extends StatefulWidget {
-  const _EcgRecordDetailPage({required this.record});
+  const _EcgRecordDetailPage({
+    required this.record,
+    required this.showInterpretation,
+  });
 
   final HealthRecord record;
+  final bool showInterpretation;
 
   @override
   State<_EcgRecordDetailPage> createState() => _EcgRecordDetailPageState();
@@ -451,40 +467,42 @@ class _EcgRecordDetailPageState extends State<_EcgRecordDetailPage> {
             sampleFrequency: record.values['sampleFrequency']?.toInt() ?? 250,
             calibrated: record.rawVersion >= 2,
           ),
-          const SizedBox(height: 14),
-          SegmentedButton<int>(
-            segments: [
-              ButtonSegment(
-                value: 0,
-                icon: Icon(Icons.monitor_heart_outlined),
-                label: Text(uiCopy(context, "测量指标")),
-              ),
-              ButtonSegment(
-                value: 1,
-                icon: Icon(Icons.health_and_safety_outlined),
-                label: Text(uiCopy(context, "风险分析")),
-              ),
-            ],
-            selected: {_section},
-            onSelectionChanged: (value) =>
-                setState(() => _section = value.first),
-          ),
-          const SizedBox(height: 12),
-          if (_section == 0)
-            _EcgMedicalSection(record: record)
-          else
-            _EcgRiskSection(record: record),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                settings: const RouteSettings(name: 'ecg-full-report'),
-                builder: (_) => _EcgFullReportPage(record: record),
-              ),
+          if (widget.showInterpretation) ...[
+            const SizedBox(height: 14),
+            SegmentedButton<int>(
+              segments: [
+                ButtonSegment(
+                  value: 0,
+                  icon: Icon(Icons.monitor_heart_outlined),
+                  label: Text(uiCopy(context, "测量指标")),
+                ),
+                ButtonSegment(
+                  value: 1,
+                  icon: Icon(Icons.health_and_safety_outlined),
+                  label: Text(uiCopy(context, "风险分析")),
+                ),
+              ],
+              selected: {_section},
+              onSelectionChanged: (value) =>
+                  setState(() => _section = value.first),
             ),
-            icon: const Icon(Icons.description_outlined),
-            label: Text(context.l10n.viewFullReport),
-          ),
+            const SizedBox(height: 12),
+            if (_section == 0)
+              _EcgMedicalSection(record: record)
+            else
+              _EcgRiskSection(record: record),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  settings: const RouteSettings(name: 'ecg-full-report'),
+                  builder: (_) => _EcgFullReportPage(record: record),
+                ),
+              ),
+              icon: const Icon(Icons.description_outlined),
+              label: Text(context.l10n.viewFullReport),
+            ),
+          ],
           const SizedBox(height: 12),
           FeatureStateCard(
             message: context.l10n.ecgReferenceHint,

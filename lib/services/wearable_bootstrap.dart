@@ -26,7 +26,11 @@ WearableBridge createProductionWearableBridge({
           : null),
   knownWatchFamiliesOnly:
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS,
-  veepoo: veepoo ?? MethodChannelWearableBridge(),
+  veepoo:
+      veepoo ??
+      (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+          ? VeepooIosWearableBridge()
+          : MethodChannelWearableBridge()),
   yucheng:
       yucheng ??
       YuchengWearableBridge(

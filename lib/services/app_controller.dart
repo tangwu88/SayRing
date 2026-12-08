@@ -420,8 +420,8 @@ class AppController extends ChangeNotifier {
   final bool _allowAutomaticWearableRestore;
   final SaydianApi _api;
   final WellnessReleasePolicy _baseHealthReleasePolicy;
-  WellnessReleasePolicy get healthReleasePolicy =>
-      _baseHealthReleasePolicy.forDevice(connectedDevice?.id);
+  WellnessReleasePolicy get healthReleasePolicy => _baseHealthReleasePolicy
+      .forDevice(connectedDevice?.id, name: connectedDevice?.name);
   U19HealthFeatureService? _u19HealthFeatureService;
   ReadOnlyHealthFeatureService? _readOnlyHealthFeatureService;
   int _healthReadUiGeneration = 0;
@@ -2086,8 +2086,14 @@ class AppController extends ChangeNotifier {
 
   Map<HealthMetric, HealthRecord> get latestByMetric {
     final result = <HealthMetric, HealthRecord>{};
+    final policy = healthReleasePolicy;
     for (final record in healthRecords) {
-      if (!isMetricAvailableInRelease(record.metric)) continue;
+      if (!policy.allowsMetric(record.metric)) continue;
+      if (policy.readsW9ProHistory &&
+          WellnessReleasePolicy.w9ProHistoryMetrics.contains(record.metric) &&
+          !policy.isCurrentW9ProHistory(record)) {
+        continue;
+      }
       if (record.metric == HealthMetric.sleep &&
           !hasSaneWearableTransportValues(record)) {
         continue;
@@ -5922,14 +5928,23 @@ class AppController extends ChangeNotifier {
     required DateTime start,
     required DateTime end,
   }) async {
-    if (!isMetricAvailableInRelease(metric)) return const [];
+    final policy = healthReleasePolicy;
+    if (!policy.allowsMetric(metric)) return const [];
+    final watchId =
+        policy.readsW9ProHistory &&
+            WellnessReleasePolicy.w9ProHistoryMetrics.contains(metric)
+        ? policy.deviceId
+        : null;
     final generation = _sessionGeneration;
     final records = await _healthStore.range(
       metric: metric,
       start: start,
       end: end,
     );
-    if (!_isCurrentSessionGeneration(generation)) return const [];
+    if (!_isCurrentSessionGeneration(generation) ||
+        (watchId != null && connectedDevice?.id != watchId)) {
+      return const [];
+    }
     return deduplicateHealthRecords(
       ringPreferredHealthRecords(
         _releaseRecords(records.where(hasSaneWearableTransportValues)),

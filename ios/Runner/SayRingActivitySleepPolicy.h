@@ -215,6 +215,51 @@ static inline id _Nullable SRActivitySleepResult(NSString *method, id _Nullable 
     return source;
 }
 
+// Only the Veepoo adapter calls this with the live, handshaken W9 Pro target
+// and its supported history metrics. The generic read/manual catalogues stay separate.
+static inline id _Nullable SRW9ProHistoryResult(NSString *method, id _Nullable source,
+                                               NSString *routeID, NSArray<NSString *> *historyMetrics) {
+    id projected = SRActivitySleepResult(method, source);
+    if (!routeID.length || !historyMetrics.count) return projected;
+    NSMutableArray<NSString *> *supported = [NSMutableArray array];
+    for (NSString *metric in @[@"blood_pressure", @"ecg"])
+        if ([historyMetrics containsObject:metric]) [supported addObject:metric];
+    if ([method isEqualToString:@"getCapabilities"] && [projected isKindOfClass:NSDictionary.class] &&
+        [projected[@"resolved"] isEqual:@YES]) {
+        NSMutableDictionary *capabilities = [projected mutableCopy];
+        NSArray *base = capabilities[@"metrics"] ?: @[];
+        NSArray *history = capabilities[@"historyMetrics"] ?: base;
+        capabilities[@"metrics"] = [base arrayByAddingObjectsFromArray:supported];
+        capabilities[@"historyMetrics"] = [history arrayByAddingObjectsFromArray:supported];
+        return capabilities;
+    }
+    if (![method isEqualToString:@"syncHealthData"] || ![source isKindOfClass:NSArray.class]) return projected;
+    NSMutableArray *records = [projected mutableCopy];
+    for (id item in source) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        NSString *metric = item[@"type"], *identifier = item[@"deviceId"];
+        if (![metric isKindOfClass:NSString.class] || ![supported containsObject:metric] ||
+            ![identifier isKindOfClass:NSString.class] ||
+            [identifier caseInsensitiveCompare:routeID] != NSOrderedSame || ![item[@"source"] isEqual:@"wearable"] ||
+            ![item[@"origin"] isEqual:@"watch_history"] || ![item[@"values"] isKindOfClass:NSDictionary.class]) continue;
+        NSMutableDictionary *record = [SRActivitySleepKeepFields(item, @[
+            @"id", @"type", @"unit", @"measuredAt", @"timezone", @"deviceId", @"firmwareVersion",
+            @"quality", @"source", @"origin", @"rawVersion"
+        ]) mutableCopy];
+        if ([metric isEqualToString:@"blood_pressure"]) {
+            record[@"values"] = SRActivitySleepKeepFields(item[@"values"], @[@"systolic", @"diastolic", @"pulse"]);
+        } else {
+            record[@"values"] = SRActivitySleepKeepFields(item[@"values"], @[
+                @"meanHeartRate", @"averageHRV", @"averageTimeInterval", @"sampleFrequency"
+            ]);
+            if ([item[@"rawVersion"] isKindOfClass:NSNumber.class] && [item[@"rawVersion"] integerValue] >= 2 &&
+                [item[@"samples"] isKindOfClass:NSArray.class]) record[@"samples"] = item[@"samples"];
+        }
+        [records addObject:record];
+    }
+    return records;
+}
+
 static inline NSDictionary *_Nullable SRActivitySleepEvent(NSString *type, NSDictionary *payload) {
     if ([@[@"capabilities", @"capabilitiesUpdated"] containsObject:type]) return SRActivitySleepCapabilities(payload);
     if ([type isEqual:@"healthRecord"]) return SRActivitySleepRecord(payload);

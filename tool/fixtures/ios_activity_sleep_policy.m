@@ -50,6 +50,28 @@ int main(void) { @autoreleasepool {
     check([records[1][@"values"] isEqual:@{@"value":@123}]);
     check([records[0][@"sleepTimeline"] isEqual:sleep[@"sleepTimeline"]]);
     check(records[0][@"samples"] == nil);
+    NSDictionary *pressure = @{@"type": @"blood_pressure", @"source": @"wearable",
+        @"origin": @"watch_history", @"deviceId": @"target", @"values": @{@"systolic": @123, @"diastolic": @78}};
+    NSDictionary *ecg = @{@"type": @"ecg", @"source": @"wearable", @"origin": @"watch_history",
+        @"deviceId": @"target", @"rawVersion": @2, @"samples": @[@0.1, @0.3, @(-0.2)],
+        @"values": @{@"meanHeartRate": @73, @"sampleFrequency": @250, @"deviceAbnormalFlags": @1}};
+    NSMutableDictionary *otherTarget = [ecg mutableCopy];
+    otherTarget[@"deviceId"] = @"different";
+    NSMutableDictionary *manualEcg = [ecg mutableCopy];
+    manualEcg[@"origin"] = @"app_measurement";
+    NSArray *proMetrics = @[@"blood_pressure", @"ecg"];
+    NSDictionary *proCaps = SRW9ProHistoryResult(@"getCapabilities", caps, @"target", proMetrics);
+    check([proCaps[@"metrics"] isEqual:@[@"steps", @"sleep", @"blood_pressure", @"ecg"]]);
+    check([proCaps[@"historyMetrics"] isEqual:@[@"sleep", @"blood_pressure", @"ecg"]]);
+    check([proCaps[@"manualMetrics"] count] == 0);
+    check(!SRActivitySleepCommandAllowed(@"startMeasurement", @{@"metric": @"ecg"}));
+    NSArray *proRows = SRW9ProHistoryResult(@"syncHealthData", @[sleep, pressure, ecg, otherTarget, manualEcg], @"target", proMetrics);
+    check(proRows.count == 3);
+    check([proRows[1][@"values"] isEqual:pressure[@"values"]]);
+    check([proRows[2][@"samples"] isEqual:ecg[@"samples"]]);
+    check(proRows[2][@"values"][@"deviceAbnormalFlags"] == nil);
+    check([SRActivitySleepResult(@"syncHealthData", @[pressure, ecg]) count] == 0);
+    check([SRW9ProHistoryResult(@"syncHealthData", @[pressure, ecg], @"target", @[@"ecg"]) count] == 1);
     check(SRActivitySleepEvent(@"healthRecord", heart) == nil);
     check(SRActivitySleepEvent(@"measurementProgress", @{@"metric":@"heart_rate"}) == nil);
     check(SRActivitySleepEvent(@"healthDataReady", @{@"metric":@"ecg"}) == nil);

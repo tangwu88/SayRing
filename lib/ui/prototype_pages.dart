@@ -9,6 +9,7 @@ import 'widgets/ring_camera_panel.dart';
 import '../services/camera_photo_saver.dart';
 import '../l10n/global_locale_controller.dart';
 import '../l10n/ui_labels.dart';
+import '../domain/wellness_release_policy.dart';
 import 'global_care_page.dart';
 import 'health_reminder_center.dart';
 import 'global_auth_page.dart';

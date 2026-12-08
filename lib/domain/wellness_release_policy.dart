@@ -14,6 +14,7 @@ class WellnessReleasePolicy {
     this.manualFeatures,
     this.u19Features,
     this.deviceId,
+    this.deviceName,
   });
 
   final bool enabled;
@@ -21,14 +22,22 @@ class WellnessReleasePolicy {
   final ManualHealthFeatures? manualFeatures;
   final U19HealthFeatures? u19Features;
   final String? deviceId;
+  final String? deviceName;
   bool get isU19 => deviceId?.startsWith('urion:') == true;
-  WellnessReleasePolicy forDevice(String? id) => WellnessReleasePolicy(
-    enabled: enabled,
-    readOnlyFeatures: readOnlyFeatures,
-    manualFeatures: manualFeatures,
-    u19Features: u19Features,
-    deviceId: id,
-  );
+  bool get readsW9ProHistory =>
+      enabled &&
+      deviceId?.startsWith('veepoo:') == true &&
+      WearableSdkSource.isW9ProName(deviceName ?? '');
+
+  WellnessReleasePolicy forDevice(String? id, {String? name}) =>
+      WellnessReleasePolicy(
+        enabled: enabled,
+        readOnlyFeatures: readOnlyFeatures,
+        manualFeatures: manualFeatures,
+        u19Features: u19Features,
+        deviceId: id,
+        deviceName: name,
+      );
 
   static const activitySleepMetrics = <HealthMetric>{
     HealthMetric.steps,
@@ -37,8 +46,14 @@ class WellnessReleasePolicy {
     HealthMetric.sleep,
   };
 
+  static const w9ProHistoryMetrics = <HealthMetric>{
+    HealthMetric.bloodPressure,
+    HealthMetric.ecg,
+  };
+
   static const displayMetricOrder = <HealthMetric>[
     HealthMetric.bloodPressure,
+    HealthMetric.ecg,
     HealthMetric.heartRate,
     HealthMetric.hrv,
     HealthMetric.bloodOxygen,
@@ -55,6 +70,7 @@ class WellnessReleasePolicy {
           ...(isU19
               ? u19Features?.readMetrics ?? const <HealthMetric>{}
               : readOnlyFeatures?.metrics ?? const <HealthMetric>{}),
+          if (readsW9ProHistory) ...w9ProHistoryMetrics,
         }
       : null;
 
@@ -111,6 +127,13 @@ class WellnessReleasePolicy {
         ? const {'value', 'skinTemperature'}
         : metric == HealthMetric.bloodPressure
         ? const {'systolic', 'diastolic', 'pulse'}
+        : metric == HealthMetric.ecg
+        ? const {
+            'meanHeartRate',
+            'averageHRV',
+            'averageTimeInterval',
+            'sampleFrequency',
+          }
         : const {'value', 'hours'};
     return Map.unmodifiable({
       for (final entry in values.entries)
@@ -121,6 +144,15 @@ class WellnessReleasePolicy {
 
   HealthRecord? projectRecord(HealthRecord record) {
     if (!enabled) return record;
+    if (readsW9ProHistory && w9ProHistoryMetrics.contains(record.metric)) {
+      if (!isCurrentW9ProHistory(record)) return null;
+      return record.copyWith(
+        values: projectValues(record.metric, record.values),
+        samples: record.metric == HealthMetric.ecg && record.rawVersion >= 2
+            ? record.samples
+            : const [],
+      );
+    }
     // 云端使用账号散列设备键；来源由已校验的回读字段保留，不能靠当前连接猜填。
     final policy = forDevice(
       record.deviceId.startsWith('urion:') ||
@@ -138,6 +170,14 @@ class WellnessReleasePolicy {
       sleepTimeline: timeline == null ? null : projectTimeline(timeline),
     );
   }
+
+  bool isCurrentW9ProHistory(HealthRecord record) =>
+      readsW9ProHistory &&
+      record.deviceId == deviceId &&
+      record.source == MeasurementSource.wearable &&
+      record.origin == MeasurementOrigin.watchHistory &&
+      record.sourceVendor == 'veepoo' &&
+      record.sourceDeviceCategory == 'watch';
 
   SleepTimeline projectTimeline(SleepTimeline timeline) {
     if (!enabled) return timeline;

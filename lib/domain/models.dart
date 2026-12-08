@@ -603,6 +603,14 @@ enum WearableSdkSource {
     return match.group(1)!.toUpperCase().contains('W8') ? yucheng : veepoo;
   }
 
+  static bool isW9ProName(String name) =>
+      _watchModel
+          .firstMatch(name.trim())
+          ?.group(1)
+          ?.replaceAll(RegExp(r'[ _-]'), '')
+          .toUpperCase() ==
+      'W9PRO';
+
   static WearableSdkSource fromDeviceId(String deviceId) {
     final normalized = deviceId.trim().toLowerCase();
     if (normalized.startsWith('urion:')) return WearableSdkSource.urion;

@@ -690,6 +690,20 @@ class MethodChannelWearableBridge
       _invoke<T>(method, arguments).timeout(syncTimeout);
 }
 
+class VeepooIosWearableBridge extends MethodChannelWearableBridge
+    implements WearableReadOnlyHealthPolicyBridge {
+  VeepooIosWearableBridge({super.methods, super.eventChannel});
+
+  @override
+  Future<void> configureReadOnlyHealthMetrics(
+    Set<HealthMetric> metrics, {
+    required Duration validity,
+  }) => _invokeOperation<void>('configureReadOnlyHealthMetrics', {
+    'metrics': metrics.map((metric) => metric.wireName).toList(),
+    'validForSeconds': validity.inSeconds,
+  });
+}
+
 /// U19 独立短期许可；不得混入既有戒指 readOnlyHealth/手动命令目录。
 abstract interface class WearableU19HealthPolicyBridge {
   Future<void> configureU19HealthMetrics(

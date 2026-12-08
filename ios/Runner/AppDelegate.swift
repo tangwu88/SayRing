@@ -1710,6 +1710,14 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
     result: @escaping FlutterResult
   ) {
     let policyArguments = call.arguments as? [String: Any] ?? [:]
+    if call.method == "configureReadOnlyHealthMetrics" {
+      if SRConfigureReadOnlyHealthLease(policyArguments) {
+        result(nil)
+      } else {
+        result(FlutterError(code: "INVALID_HEALTH_POLICY", message: "健康数据配置无效", details: nil))
+      }
+      return
+    }
     guard SRActivitySleepCommandAllowed(call.method, policyArguments) else {
       result(FlutterError(code: "FEATURE_UNAVAILABLE", message: "此功能暂未开放", details: nil))
       return
@@ -1738,6 +1746,19 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
       result(FlutterError(code: "SDK_NOT_CONFIGURED", message: "设备连接服务暂时无法使用", details: nil))
       return
     }
+    #if canImport(VeepooBleSDK) && !targetEnvironment(simulator)
+    let veepoo = adapter as? VeepooWearableAdapter
+    let startingHistoryScope = veepoo?.w9ProHistoryReadScope
+    let historyResult: FlutterResult = { [weak veepoo] value in
+      if let scope = startingHistoryScope, scope == veepoo?.w9ProHistoryReadScope {
+        completion(SRW9ProHistoryResult(call.method, value, scope.routeID, scope.metrics))
+      } else {
+        result(value)
+      }
+    }
+    #else
+    let historyResult = result
+    #endif
     let arguments = call.arguments as? [String: Any]
     switch call.method {
     case "scanDevices":
@@ -1764,9 +1785,9 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
         result: result
       )
     case "getCapabilities":
-      result(adapter.capabilities())
+      historyResult(adapter.capabilities())
     case "syncHealthData":
-      adapter.syncHealthData(cursor: arguments?["cursor"] as? String, result: result)
+      adapter.syncHealthData(cursor: arguments?["cursor"] as? String, result: historyResult)
     case "startMeasurement":
       adapter.startMeasurement(arguments?["metric"] as? String ?? "", result: result)
     case "stopMeasurement":
@@ -1965,6 +1986,11 @@ private final class UnconfiguredWearableAdapter: WearableAdapter {
     enabled: Bool,
     result: @escaping FlutterResult
   ) { missing(result) }
+}
+
+private struct W9ProHistoryReadScope: Equatable {
+  let routeID: String
+  let metrics: [String]
 }
 
 #if canImport(VeepooBleSDK) && !targetEnvironment(simulator)
@@ -2612,10 +2638,33 @@ private final class VeepooWearableAdapter: WearableAdapter {
   }
 
   private func registerDeviceDataCallbacks() {
+    let attempt = connectionAttempt
     manager.peripheralManage.deviceTestOffStoreECGDidFinishBlock = { [weak self] in
-      guard let self, self.connected != nil else { return }
-      self.emit("healthDataReady", ["metric": "ecg", "origin": "watch_history"])
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.connectionAttempt == attempt,
+              let scope = self.w9ProHistoryReadScope, scope.metrics.contains("ecg") else { return }
+        self.events?.emit(type: "healthDataReady", payload: [
+          "deviceId": scope.routeID, "metric": "ecg", "origin": "watch_history",
+        ], historyScope: scope)
+      }
     }
+  }
+
+  private var supportsWatchBloodPressureHistory: Bool {
+    manager.peripheralManage.supportManualTestType.contains(.bloodPressure)
+  }
+
+  var w9ProHistoryReadScope: W9ProHistoryReadScope? {
+    guard deviceSessionReady, !explicitDisconnectGate.isInFlight,
+          let routeID = connectedRouteID, let current = manager.peripheralModel,
+          Self.routeIdentifier(current) == routeID,
+          Self.isW9Pro(current.deviceName) else { return nil }
+    var metrics: [String] = []
+    if current.bloodPressureType > 0 || supportsWatchBloodPressureHistory {
+      metrics.append("blood_pressure")
+    }
+    if current.ecgType > 0 { metrics.append("ecg") }
+    return W9ProHistoryReadScope(routeID: routeID, metrics: metrics)
   }
 
   func capabilities() -> [String: Any] {
@@ -2731,9 +2780,10 @@ private final class VeepooWearableAdapter: WearableAdapter {
       "progress": 0.0,
       "cursor": cursor as Any,
     ])
+    var finishedBaseRead = false
     manager.peripheralManage.veepooSdkStartReadDeviceAllData { [weak self] state, totalDays, currentDay, progress in
       DispatchQueue.main.async { [weak self] in
-        guard let self,
+        guard let self, !finishedBaseRead,
           self.healthSyncGate.accepts(request, currentRouteID: self.connectedRouteID)
         else { return }
         let total = max(totalDays, 1)
@@ -2744,14 +2794,16 @@ private final class VeepooWearableAdapter: WearableAdapter {
           "cursor": cursor as Any,
         ])
         if state == .complete {
+          finishedBaseRead = true
           let records = self.recordsFromDatabase()
-          self.emit("syncProgress", [
-            "deviceId": routeID,
-            "progress": 1.0,
-            "cursor": cursor as Any,
-          ])
-          self.completeHealthSync(request: request, payload: records)
+          if let scope = self.w9ProHistoryReadScope, scope.metrics.contains("blood_pressure"),
+             self.supportsWatchBloodPressureHistory {
+            self.readWatchBloodPressure(scope: scope, request: request, baseRecords: records)
+          } else {
+            self.completeHealthSync(request: request, payload: records)
+          }
         } else if state == .invalid {
+          finishedBaseRead = true
           self.completeHealthSync(
             request: request,
             payload: FlutterError(
@@ -2763,6 +2815,51 @@ private final class VeepooWearableAdapter: WearableAdapter {
         }
       }
     }
+  }
+
+  private func readWatchBloodPressure(
+    scope: W9ProHistoryReadScope,
+    request: WearableHealthSyncRequest,
+    baseRecords: [[String: Any]]
+  ) {
+    guard let watch = connected else { return }
+    let days = min(max(Int(watch.saveDays), 1), 7)
+    let since = Date().addingTimeInterval(-Double(days) * 86_400)
+    let timestamp = UInt32(clamping: Int(since.timeIntervalSince1970))
+    let timeout = DispatchWorkItem { [weak self] in
+      self?.completeHealthSync(request: request, payload: baseRecords)
+    }
+    healthSyncTimeout?.cancel()
+    healthSyncTimeout = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: timeout)
+
+    manager.peripheralManage.readManualTestData(withTimestamp: timestamp, dataType: .bloodPressure) { [weak self] data in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.healthSyncGate.accepts(request, currentRouteID: self.connectedRouteID),
+              self.w9ProHistoryReadScope == scope else { return }
+        let pressure = (data?.bloodPressureArr ?? []).compactMap { sample -> [String: Any]? in
+          guard sample.timestamp > timestamp, sample.h_bp > sample.l_bp, sample.l_bp > 0 else { return nil }
+          var values: [String: NSNumber] = ["systolic": NSNumber(value: sample.h_bp),
+                                            "diastolic": NSNumber(value: sample.l_bp)]
+          if sample.heart > 0 { values["pulse"] = NSNumber(value: sample.heart) }
+          return self.record(type: "blood_pressure", values: values, unit: "mmHg",
+                             at: Date(timeIntervalSince1970: Double(sample.timestamp)))
+        }
+        let manualKeys = Set(pressure.compactMap(Self.pressureHistoryKey))
+        let retained = baseRecords.filter { record in
+          guard let key = Self.pressureHistoryKey(record) else { return true }
+          return !manualKeys.contains(key)
+        }
+        self.completeHealthSync(request: request, payload: retained + pressure)
+      }
+    }
+  }
+
+  private static func pressureHistoryKey(_ record: [String: Any]) -> String? {
+    guard record["type"] as? String == "blood_pressure", let time = record["measuredAt"] as? String,
+          let values = record["values"] as? [String: NSNumber], let high = values["systolic"],
+          let low = values["diastolic"] else { return nil }
+    return "\(time.prefix(16)):\(high.intValue):\(low.intValue)"
   }
 
   private func completeHealthSync(
@@ -2788,6 +2885,9 @@ private final class VeepooWearableAdapter: WearableAdapter {
         details: nil
       ))
       return
+    }
+    if payload is [[String: Any]] {
+      emit("syncProgress", ["deviceId": request.routeID, "progress": 1.0])
     }
     callback?(payload)
   }
@@ -3457,6 +3557,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
     guard let model = connected else { return [] }
     let tableID = model.deviceAddress
     let days = max(Int(model.saveDays), 1)
+    let w9ProMetrics = w9ProHistoryReadScope?.metrics ?? []
     let usesPreciseSleep = manager.peripheralModel.map {
       Self.routeIdentifier($0) == connectedRouteID &&
         VeepooSleepHistory.usesPreciseStorage(sleepType: $0.sleepType)
@@ -3504,10 +3605,13 @@ private final class VeepooWearableAdapter: WearableAdapter {
         if dayCalories > 0 { records.append(record(type: "calories", values: ["value": NSNumber(value: dayCalories)], unit: "kcal", at: dayAtNoon)) }
       }
 
-      if let bloodData = VPDataBaseOperation.veepooSDKGetBloodData(withDate: dateString, andTableID: tableID) as? [[String: Any]] {
+      if w9ProMetrics.contains("blood_pressure"),
+         let bloodData = VPDataBaseOperation.veepooSDKGetBloodData(withDate: dateString, andTableID: tableID) as? [[String: Any]] {
         for item in bloodData {
-          guard let high = Self.number(item["systolic"]), let low = Self.number(item["diastolic"]), high.doubleValue > 0, low.doubleValue > 0 else { continue }
-          let at = Self.parseDate("\(dateString) \(item["Time"] as? String ?? "12:00")") ?? date
+          guard let high = Self.number(item["systolic"]), let low = Self.number(item["diastolic"]),
+                high.doubleValue > low.doubleValue, low.doubleValue > 0,
+                let time = (item["Time"] ?? item["time"]) as? String,
+                let at = Self.parseDate("\(dateString) \(time)") else { continue }
           records.append(record(type: "blood_pressure", values: ["systolic": high, "diastolic": low], unit: "mmHg", at: at))
         }
       }
@@ -3584,14 +3688,15 @@ private final class VeepooWearableAdapter: WearableAdapter {
         }
       }
 
-      if model.ecgType > 0,
+      if w9ProMetrics.contains("ecg"),
          let ecgData = VPDataBaseOperation.veepooSDKGetDeviceOffStoreECG(withDate: dateString, andTableID: tableID) {
         for item in ecgData {
+          guard item.state != "0", item.type != "4" else { continue }
           let values = ecgValues(item)
           guard !values.isEmpty else { continue }
           let itemDate = item.date ?? dateString
-          let itemTime = item.testTime ?? "12:00"
-          let at = Self.parseDate("\(itemDate) \(itemTime)") ?? date
+          guard let itemTime = item.testTime,
+                let at = Self.parseDate(itemTime) ?? Self.parseDate("\(itemDate) \(itemTime)") else { continue }
           let waveform = Self.convertedEcgWaveform(item)
           records.append(record(
             type: "ecg",
@@ -3799,6 +3904,13 @@ private final class VeepooWearableAdapter: WearableAdapter {
                       options: [.regularExpression, .caseInsensitive]) != nil
   }
 
+  private static func isW9Pro(_ rawName: String?) -> Bool {
+    displayName(rawName).range(
+      of: #"^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?W9[ _-]*PRO(?:[ _-]+[0-9A-F]{4})?$"#,
+      options: [.regularExpression, .caseInsensitive]
+    ) != nil
+  }
+
   private static func displayName(_ rawName: String?) -> String {
     let withoutControls = (rawName ?? "")
       .components(separatedBy: .controlCharacters)
@@ -3822,7 +3934,8 @@ private final class VeepooWearableAdapter: WearableAdapter {
   }
 
   private func emit(_ type: String, _ payload: [String: Any]) {
-    events?.emit(type: type, payload: payload)
+    let scope = type == "capabilitiesUpdated" ? w9ProHistoryReadScope : nil
+    events?.emit(type: type, payload: payload, historyScope: scope)
   }
 
   private static func autoMeasureName(_ type: VPAutoMonitTestType) -> String? {
@@ -5709,8 +5822,22 @@ private final class WearableStreamHandler: NSObject, FlutterStreamHandler {
     return nil
   }
 
-  func emit(type: String, payload: [String: Any]) {
-    guard let permitted = SRActivitySleepEvent(type, payload) else { return }
+  func emit(type: String, payload: [String: Any], historyScope: W9ProHistoryReadScope? = nil) {
+    let permitted: [AnyHashable: Any]?
+    if let historyScope, type == "capabilitiesUpdated",
+       var capabilities = SRW9ProHistoryResult(
+         "getCapabilities", payload, historyScope.routeID, historyScope.metrics
+       ) as? [String: Any] {
+      capabilities["deviceId"] = historyScope.routeID
+      permitted = capabilities
+    } else if let historyScope, type == "healthDataReady", historyScope.metrics.contains("ecg"),
+              payload["metric"] as? String == "ecg", payload["origin"] as? String == "watch_history",
+              payload["deviceId"] as? String == historyScope.routeID {
+      permitted = payload
+    } else {
+      permitted = SRActivitySleepEvent(type, payload)
+    }
+    guard let permitted else { return }
     DispatchQueue.main.async { [weak self] in
       self?.eventSink?(["type": type, "payload": permitted])
     }
