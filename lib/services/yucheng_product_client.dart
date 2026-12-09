@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:yc_product_plugin/yc_product_plugin.dart' as yc;
 
@@ -92,12 +93,26 @@ abstract interface class YuchengProductClient {
   Future<YuchengOperationResult<void>> changeWatchFace(int dialId);
 }
 
-class PluginYuchengProductClient implements YuchengProductClient {
+abstract interface class YuchengEcgClient {
+  Future<YuchengOperationResult<int>> ecgSampleRate(String deviceId);
+  Future<YuchengOperationResult<void>> startEcg();
+  Future<YuchengOperationResult<void>> stopEcg();
+  Future<YuchengOperationResult<Map<String, num>>> ecgResult();
+}
+
+class PluginYuchengProductClient
+    implements YuchengProductClient, YuchengEcgClient {
   PluginYuchengProductClient({yc.YcProductPlugin? plugin})
     : _plugin = plugin ?? yc.YcProductPlugin();
   final yc.YcProductPlugin _plugin;
   final _events = StreamController<Map<String, Object?>>.broadcast();
   final Map<String, yc.BluetoothDevice> _scanned = {};
+  static const _nativeMethods = MethodChannel(
+    'ycaviation.com/yc_product_plugin_method_channel',
+  );
+  static const _iosWearableMethods = MethodChannel(
+    'cc.saidian/wearable_methods',
+  );
   static const _nativeEvents = EventChannel(
     'ycaviation.com/yc_product_plugin_event_channel',
   );
@@ -274,6 +289,7 @@ class PluginYuchengProductClient implements YuchengProductClient {
       'isSupportTemperature': f.isSupportTemperature,
       'isSupportBloodGlucose': f.isSupportBloodGlucose,
       'isSupportHRV': f.isSupportHRV,
+      'isSupportRealTimeECG': f.isSupportRealTimeECG,
       'isSupportStartHeartRateMeasurement':
           f.isSupportStartHeartRateMeasurement,
       'isSupportStartBloodPressureMeasurement':
@@ -415,6 +431,75 @@ class PluginYuchengProductClient implements YuchengProductClient {
   }) async => _r(
     await _plugin.appControlMeasureHealthData(enabled, _measurement(type)),
   );
+  @override
+  Future<YuchengOperationResult<int>> ecgSampleRate(String deviceId) async {
+    try {
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        final rate = await _iosWearableMethods.invokeMethod<int>(
+          'getYuchengEcgSampleRate',
+          {'expectedDeviceId': deviceId},
+        );
+        return YuchengOperationResult(rate != null ? 0 : 2, rate);
+      }
+      // The pinned Android plugin already exposes the vendor query, but its
+      // Dart facade omits it. Type 1 is ECG; never change device sampling.
+      final response = await _nativeMethods.invokeMapMethod<String, Object?>(
+        'appQuerySampleRate',
+        1,
+      );
+      final data = response?['data'];
+      final type = data is Map ? data['type'] : null;
+      final raw = data is Map
+          ? data['sampleRate'] ?? data['samplingRate']
+          : null;
+      final reported = raw is num ? raw : num.tryParse('$raw');
+      // The pinned Android SDK's ECG pipeline initializes initHeart at 250 Hz.
+      // Real W8 firmware returns {type: 1, sampleRate: 25000} for that stream.
+      // Accept this verified encoding only; do not rescale arbitrary values.
+      final rate = type == 1 && reported == 25000 ? 250 : reported;
+      final status = (response?['code'] as num?)?.toInt() ?? 1;
+      return YuchengOperationResult(
+        status,
+        status == 0 &&
+                (type == null || type == 1) &&
+                rate != null &&
+                rate.isFinite &&
+                rate == rate.toInt() &&
+                rate >= 50 &&
+                rate <= 1000
+            ? rate.toInt()
+            : null,
+      );
+    } on MissingPluginException {
+      return const YuchengOperationResult(2, null);
+    }
+  }
+
+  @override
+  Future<YuchengOperationResult<void>> startEcg() async {
+    return _r(await _plugin.startECGMeasurement());
+  }
+
+  @override
+  Future<YuchengOperationResult<void>> stopEcg() async {
+    return _r(await _plugin.stopECGMeasurement());
+  }
+
+  @override
+  Future<YuchengOperationResult<Map<String, num>>> ecgResult() async {
+    final response = await _plugin.getECGResult();
+    final result = response?.data;
+    return YuchengOperationResult(
+      response?.statusCode ?? 1,
+      result == null
+          ? null
+          : {
+              if (result.hearRate > 0) 'meanHeartRate': result.hearRate,
+              if (result.hrvNorm != null) 'averageHRV': result.hrvNorm!,
+            },
+    );
+  }
+
   @override
   Future<YuchengOperationResult<void>> sport({
     required int state,

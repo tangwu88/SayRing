@@ -535,8 +535,11 @@ class MethodChannelWearableBridge
               'cursor': cursor,
             }) ??
             const [];
-        return parseWearableHealthRecords(result);
+        return _parseSyncedHealthRecords(result);
       });
+
+  List<HealthRecord> _parseSyncedHealthRecords(List<Object?> values) =>
+      parseWearableHealthRecords(values);
 
   @override
   Future<void> startMeasurement(HealthMetric metric) => _queue.run(
@@ -688,6 +691,67 @@ class MethodChannelWearableBridge
 
   Future<T?> _invokeSync<T>(String method, [Map<String, Object?>? arguments]) =>
       _invoke<T>(method, arguments).timeout(syncTimeout);
+}
+
+class VeepooIosWearableBridge extends MethodChannelWearableBridge
+    implements WearableReadOnlyHealthPolicyBridge {
+  VeepooIosWearableBridge({
+    super.methods,
+    super.eventChannel,
+    this.healthReleasePolicy,
+  });
+
+  final WellnessReleasePolicy? healthReleasePolicy;
+
+  Future<void> setW9Measurement(
+    HealthMetric metric, {
+    required String expectedDeviceId,
+    required int measurementId,
+    required bool start,
+  }) => _invokeOperation<void>('setW9Measurement', {
+    'metric': metric.wireName,
+    'expectedDeviceId': expectedDeviceId,
+    'measurementId': measurementId,
+    'start': start,
+  });
+
+  @override
+  List<HealthRecord> _parseSyncedHealthRecords(List<Object?> values) {
+    final policy = (healthReleasePolicy ?? wearableHealthReleasePolicy)
+        .forDevice(null);
+    final records = parseWearableHealthRecords(
+      values,
+      healthReleasePolicy: policy,
+    );
+    if (!policy.enabled) return records;
+    return [
+      ...records,
+      for (final row in values.whereType<Map<Object?, Object?>>())
+        // These fields are set by native code only after matching the live
+        // W9-series watch and the record to the same connection. The router rechecks it.
+        if (row case {
+          'type': 'blood_pressure' || 'ecg',
+          'deviceId': final String deviceId,
+          'sourceModel': final String model,
+          'sourceVendor': 'veepoo',
+          'sourceDeviceCategory': 'watch',
+          'source': 'wearable',
+          'origin': 'watch_history',
+        })
+          ...parseWearableHealthRecords([
+            row,
+          ], healthReleasePolicy: policy.forDevice(deviceId, name: model)),
+    ];
+  }
+
+  @override
+  Future<void> configureReadOnlyHealthMetrics(
+    Set<HealthMetric> metrics, {
+    required Duration validity,
+  }) => _invokeOperation<void>('configureReadOnlyHealthMetrics', {
+    'metrics': metrics.map((metric) => metric.wireName).toList(),
+    'validForSeconds': validity.inSeconds,
+  });
 }
 
 /// U19 独立短期许可；不得混入既有戒指 readOnlyHealth/手动命令目录。

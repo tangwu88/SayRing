@@ -285,6 +285,10 @@ class RoutedWearableBridge
   // 同一通道也可能换戒指。保留本轮明确目标，旧设备迟到的断开/数据
   // 不能改变新会话代次；此字段不持久化、不替代账号绑定或实际握手。
   String? _activeNativeIdentifier;
+  int _w9MeasurementSequence = 0;
+  ({int id, int connection, String target, HealthMetric metric})?
+  _w9Measurement;
+  bool _w9MeasurementFailed = false;
   String? _activeAdvertisedName;
   bool get _activeIsWatch => switch (_activeTransport) {
     WearableTransport.urion => true,
@@ -572,7 +576,11 @@ class RoutedWearableBridge
   }
 
   @override
-  Stream<WearableEvent> get events => _eventController.stream;
+  Stream<WearableEvent> get events => _eventController.stream.where(
+    (event) =>
+        !event.payload.containsKey('w9MeasurementId') ||
+        _matchesW9Measurement(event),
+  );
 
   @override
   Future<void> configureReadOnlyHealthMetrics(
@@ -1533,13 +1541,66 @@ class RoutedWearableBridge
         : scoped;
   }
 
-  @override
-  Future<void> startMeasurement(HealthMetric metric) =>
-      _activeBridge.startMeasurement(metric);
+  bool _isW9SpotMetric(HealthMetric metric) =>
+      (metric == HealthMetric.bloodPressure || metric == HealthMetric.ecg) &&
+      WearableSdkSource.watchFamilyForName(_activeAdvertisedName ?? '') ==
+          WearableSdkSource.veepoo;
 
   @override
-  Future<void> stopMeasurement(HealthMetric metric) =>
-      _activeBridge.stopMeasurement(metric);
+  Future<void> startMeasurement(HealthMetric metric) async {
+    final bridge = _activeBridge;
+    if (bridge is! VeepooIosWearableBridge || !_isW9SpotMetric(metric)) {
+      return bridge.startMeasurement(metric);
+    }
+    final target = _activeNativeIdentifier;
+    if (target == null) throw PlatformException(code: 'NOT_CONNECTED');
+    final pending = _w9Measurement;
+    if (pending != null &&
+        pending.connection == _connectionGeneration &&
+        !_w9MeasurementFailed) {
+      throw PlatformException(code: 'MEASUREMENT_DEVICE_BUSY');
+    }
+    final request = (
+      id: ++_w9MeasurementSequence,
+      connection: _connectionGeneration,
+      target: target,
+      metric: metric,
+    );
+    _w9Measurement = request;
+    _w9MeasurementFailed = false;
+    try {
+      await bridge.setW9Measurement(
+        metric,
+        expectedDeviceId: target,
+        measurementId: request.id,
+        start: true,
+      );
+    } catch (_) {
+      if (_w9Measurement == request) _w9Measurement = null;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> stopMeasurement(HealthMetric metric) async {
+    final bridge = _activeBridge;
+    if (bridge is! VeepooIosWearableBridge || !_isW9SpotMetric(metric)) {
+      return bridge.stopMeasurement(metric);
+    }
+    final request = _w9Measurement;
+    if (request == null || request.metric != metric) return;
+    _w9Measurement = null;
+    if (request.connection != _connectionGeneration ||
+        request.target != _activeNativeIdentifier) {
+      return;
+    }
+    await bridge.setW9Measurement(
+      metric,
+      expectedDeviceId: request.target,
+      measurementId: request.id,
+      start: false,
+    );
+  }
 
   @override
   Future<void> startSport(SportMode mode) => _activeBridge.startSport(mode);
@@ -1746,6 +1807,10 @@ class RoutedWearableBridge
       return;
     }
     if (transport == _activeTransport) {
+      if (event.payload.containsKey('w9MeasurementId')) {
+        if (!_matchesW9Measurement(event)) return;
+        if (event.type == 'error') _w9MeasurementFailed = true;
+      }
       if (event.type == 'deviceDetails' ||
           event.type == 'reconnected' ||
           event.type == 'disconnected' ||
@@ -1754,6 +1819,7 @@ class RoutedWearableBridge
           event.type == 'recoveryState' ||
           event.type == 'sleepReadStatus' ||
           event.type == 'ringInitialization' ||
+          event.type == 'capabilitiesUpdated' ||
           event.type == 'healthRecord' ||
           event.type == 'healthDataReady' ||
           event.type == 'deviceFeatureData' ||
@@ -1817,6 +1883,19 @@ class RoutedWearableBridge
       }
       _eventController.add(event);
     }
+  }
+
+  bool _matchesW9Measurement(WearableEvent event) {
+    final request = _w9Measurement;
+    return request != null &&
+        _activeTransport == WearableTransport.veepoo &&
+        request.connection == _connectionGeneration &&
+        request.target == _activeNativeIdentifier &&
+        event.payload['w9MeasurementId'] == request.id &&
+        (event.payload['metric'] ?? event.payload['type']) ==
+            request.metric.wireName &&
+        event.payload['deviceId'] ==
+            RoutedDevice.scopedID(WearableTransport.veepoo, request.target);
   }
 
   Map<String, Object?> _scopeSleepTimeline(

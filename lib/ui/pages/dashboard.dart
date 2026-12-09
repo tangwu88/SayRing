@@ -225,7 +225,7 @@ class DashboardPage extends StatelessWidget {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (controller.canOpenSleepOverview) ...[
+                    if (controller.showHomeSleepOverview) ...[
                       _SleepQuickCard(controller: controller),
                       SizedBox(
                         height: controller.canOpenCardiovascularTrends
@@ -1833,6 +1833,10 @@ _HomeMetricStatus _homeMetricStatus(
   HealthRecord? record,
 ) {
   if (record == null) return _HomeMetricStatus.noData;
+  if (WellnessReleasePolicy.watchMeasurementMetrics.contains(record.metric) &&
+      controller.healthReleasePolicy.isCurrentWatchMeasurementRecord(record)) {
+    return _HomeMetricStatus.recorded;
+  }
   final quality = record.quality.toLowerCase();
   if (quality.contains('poor') ||
       quality.contains('warning') ||

@@ -8,6 +8,75 @@ import 'package:saydian_app/services/wearable_bridge.dart';
 import 'package:saydian_app/services/wearable_routing.dart';
 
 void main() {
+  test(
+    'W9 series routes manual BLE events to the exact active operation',
+    () async {
+      final provider = _VeepooWatchMeasurementBridge();
+      final bridge = RoutedWearableBridge(veepoo: provider);
+      addTearDown(provider.emitter.close);
+      addTearDown(bridge.dispose);
+      final supported = await bridge.scanDevices();
+      await bridge.connect(supported.single.id, profile: _profile);
+      final events = <WearableEvent>[];
+      final subscription = bridge.events.listen(events.add);
+      addTearDown(subscription.cancel);
+
+      const metric = HealthMetric.ecg;
+      await bridge.startMeasurement(metric);
+      final first = provider.commands.single;
+      expect(first, (metric: metric, target: 'target', id: 1, start: true));
+      await bridge.stopMeasurement(metric);
+      expect(provider.commands.last, (
+        metric: metric,
+        target: 'target',
+        id: 1,
+        start: false,
+      ));
+      await bridge.startMeasurement(metric);
+      final second = provider.commands.last;
+      expect(second.id, isNot(first.id));
+
+      void send(
+        int id, {
+        String device = 'veepoo:target',
+        String type = 'measurementProgress',
+      }) {
+        provider.emitter.add(
+          WearableEvent(
+            type: type,
+            payload: {
+              'metric': metric.wireName,
+              'deviceId': device,
+              'w9MeasurementId': id,
+            },
+          ),
+        );
+      }
+
+      send(first.id);
+      send(second.id, device: 'veepoo:another');
+      send(second.id);
+      await pumpEventQueue();
+      expect(events.map((event) => event.payload['w9MeasurementId']), [
+        second.id,
+      ]);
+
+      send(second.id, type: 'error');
+      await pumpEventQueue();
+      expect(events.last.type, 'error');
+      await bridge.startMeasurement(metric);
+      final third = provider.commands.last;
+      send(second.id, type: 'error');
+      send(third.id);
+      await pumpEventQueue();
+      expect(events.map((event) => event.payload['w9MeasurementId']), [
+        second.id,
+        second.id,
+        third.id,
+      ]);
+    },
+  );
+
   for (final entry in const {
     'R8': WearableTransport.qring,
     'R8 Pro': WearableTransport.qring,
@@ -549,14 +618,31 @@ void main() {
         reason: name,
       );
     }
-    for (final name in ['W9', 'SD-Watch-W9', 'sd_watch_w9s', 'W9S ABCD']) {
+    for (final name in [
+      'W9',
+      'SD-Watch-W9',
+      'sd_watch_w9s',
+      'W9S ABCD',
+      'SD-Watch-W9Pro',
+      'W9 Pro',
+      'sd_watch_w9_pro 12AB',
+    ]) {
       expect(
         WearableDeviceClassifier.transportFor(name),
         WearableTransport.veepoo,
         reason: name,
       );
     }
-    for (final name in ['W80', 'W90', 'UNKNOWN W9', 'SD-Watch-W90', 'W8 W9']) {
+    for (final name in [
+      'W80',
+      'W90',
+      'UNKNOWN W9',
+      'SD-Watch-W90',
+      'W8 W9',
+      'UNKNOWN W9 Pro',
+      'SD-Watch-W9Pro Max',
+      'W9Prose',
+    ]) {
       final discovered = DeviceInfo.fromMap({'name': name});
       expect(
         WearableDeviceClassifier.transportFor(discovered.name),
@@ -1870,4 +1956,39 @@ class _SnapshotBridge extends _FakeWearableBridge
     optionalReads++;
     throw StateError('Optional battery did not reply');
   }
+}
+
+class _VeepooWatchMeasurementBridge extends VeepooIosWearableBridge {
+  final emitter = StreamController<WearableEvent>.broadcast();
+  final commands =
+      <({HealthMetric metric, String target, int id, bool start})>[];
+  @override
+  Stream<WearableEvent> get events => emitter.stream;
+
+  @override
+  Future<List<DeviceInfo>> scanDevices() async => const [
+    DeviceInfo(id: 'target', name: 'SD-Watch-W9S'),
+  ];
+
+  @override
+  Future<void> connect(
+    String deviceId, {
+    required WearableUserProfile profile,
+  }) async {}
+
+  @override
+  Future<void> stopScan() async {}
+
+  @override
+  Future<void> setW9Measurement(
+    HealthMetric metric, {
+    required String expectedDeviceId,
+    required int measurementId,
+    required bool start,
+  }) async => commands.add((
+    metric: metric,
+    target: expectedDeviceId,
+    id: measurementId,
+    start: start,
+  ));
 }

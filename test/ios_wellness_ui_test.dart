@@ -27,7 +27,11 @@ HealthRecord _record(HealthMetric metric) => HealthRecord(
           'efficiency': 95,
         }
       : const {'value': 88, 'diseaseRisk': 80, 'chdRisk': 80},
-  unit: metric == HealthMetric.sleep ? 'h' : '',
+  unit: switch (metric) {
+    HealthMetric.sleep => 'h',
+    HealthMetric.bloodPressure => 'mmHg',
+    _ => '',
+  },
   measuredAt: DateTime.utc(2026, 10, 1),
   timezone: '+08:00',
   deviceId: 'synthetic-ring',
@@ -49,10 +53,14 @@ AppController _controller({bool wellness = true}) => AppController(
   wellnessOnly: wellness,
 );
 
-Future<void> _pump(WidgetTester tester, Widget page) async {
+Future<void> _pump(
+  WidgetTester tester,
+  Widget page, {
+  Locale locale = const Locale('zh'),
+}) async {
   await tester.pumpWidget(
     MaterialApp(
-      locale: const Locale('zh'),
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: page,
@@ -62,6 +70,176 @@ Future<void> _pump(WidgetTester tester, Widget page) async {
 }
 
 void main() {
+  testWidgets('W9 Pro shows supported blood pressure and ECG as history', (
+    tester,
+  ) async {
+    final controller = _controller();
+    addTearDown(controller.dispose);
+    const watch = DeviceInfo(
+      id: 'veepoo:synthetic-watch',
+      name: 'SD-Watch-W9Pro',
+    );
+    final ecg = _record(HealthMetric.ecg).copyWith(
+      deviceId: watch.id,
+      origin: MeasurementOrigin.watchHistory,
+      sourceVendor: 'veepoo',
+      sourceDeviceCategory: 'watch',
+      values: const {'meanHeartRate': 73},
+    );
+    final pressure = _record(HealthMetric.bloodPressure).copyWith(
+      deviceId: watch.id,
+      origin: MeasurementOrigin.watchHistory,
+      sourceVendor: 'veepoo',
+      sourceDeviceCategory: 'watch',
+      values: const {'pulse': 67, 'systolic': 123, 'diastolic': 78},
+    );
+    controller.connectedDevice = watch;
+    controller.deviceCapabilityState = DeviceCapabilityState.ready;
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+      manualMetrics: {},
+    );
+    controller.healthRecords = [
+      pressure.copyWith(deviceId: 'veepoo:other'),
+      pressure,
+      ecg,
+    ];
+    await _pump(tester, Scaffold(body: DashboardPage(controller: controller)));
+    expect(
+      find.byKey(const ValueKey('health-metric-bloodPressure')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('health-metric-ecg')), findsOneWidget);
+    expect(
+      controller.latestByMetric[HealthMetric.bloodPressure],
+      same(pressure),
+    );
+
+    await _pump(
+      tester,
+      HealthRecordDetailPage(controller: controller, record: pressure),
+    );
+    expect(find.text('123 mmHg'), findsOneWidget);
+    expect(find.text('78 mmHg'), findsOneWidget);
+    expect(find.text('67 bpm'), findsOneWidget);
+    expect(find.text('67 mmHg'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('收缩压')).dy,
+      lessThan(tester.getTopLeft(find.text('脉搏')).dy),
+    );
+
+    await _pump(
+      tester,
+      HealthRecordDetailPage(controller: controller, record: pressure),
+      locale: const Locale('en'),
+    );
+    expect(find.text('Systolic'), findsOneWidget);
+    expect(find.text('Diastolic'), findsOneWidget);
+    expect(find.text('Pulse'), findsOneWidget);
+    expect(find.text('67 bpm'), findsOneWidget);
+
+    await _pump(
+      tester,
+      HealthRecordDetailPage(controller: controller, record: ecg),
+    );
+    expect(find.text('本次心电记录'), findsOneWidget);
+    expect(find.text('风险分析'), findsNothing);
+
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure},
+    );
+    await _pump(tester, Scaffold(body: DashboardPage(controller: controller)));
+    expect(
+      find.byKey(const ValueKey('health-metric-bloodPressure')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('health-metric-ecg')), findsNothing);
+  });
+
+  testWidgets('W9 Pro measurement follows capability and wearer confirmation', (
+    tester,
+  ) async {
+    final controller = _controller();
+    addTearDown(controller.dispose);
+    controller.connectedDevice = const DeviceInfo(
+      id: 'veepoo:synthetic-watch',
+      name: 'SD-Watch-W9Pro',
+    );
+    controller.deviceCapabilityState = DeviceCapabilityState.ready;
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+    );
+    await _pump(
+      tester,
+      HealthHistoryPage(controller: controller, metric: HealthMetric.ecg),
+    );
+    expect(find.byKey(const Key('health-measure-ecg')), findsNothing);
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+      manualMetrics: {HealthMetric.ecg},
+    );
+    await _pump(
+      tester,
+      HealthHistoryPage(
+        controller: controller,
+        metric: HealthMetric.bloodPressure,
+      ),
+    );
+    expect(
+      find.byKey(const Key('health-measure-blood_pressure')),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('sync-watch-blood-pressure')), findsOneWidget);
+    controller.capabilities = const DeviceCapabilities(
+      metrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+      manualMetrics: {HealthMetric.bloodPressure, HealthMetric.ecg},
+    );
+    await _pump(tester, AllHealthDataPage(controller: controller));
+    expect(find.textContaining('校准'), findsNothing);
+    for (final (metric, locale, hint) in [
+      (
+        HealthMetric.bloodPressure,
+        const Locale('zh'),
+        '戴好手表，放松并保持手臂静止。若表带充气时感到不适，请结束测量。',
+      ),
+      (
+        HealthMetric.ecg,
+        const Locale('en'),
+        'Wear your watch snugly and keep a finger from your other hand on the ECG electrode.',
+      ),
+    ]) {
+      if (metric == HealthMetric.ecg) {
+        controller.connectedDevice = const DeviceInfo(
+          id: 'yucheng:synthetic-watch',
+          name: 'W8 Ultra-R',
+        );
+      }
+      await _pump(
+        tester,
+        HealthHistoryPage(
+          key: ValueKey(metric),
+          controller: controller,
+          metric: metric,
+        ),
+        locale: locale,
+      );
+      await tester.tap(find.byKey(Key('health-measure-${metric.wireName}')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(
+        find.byKey(const Key('watch-measurement-confirmation')),
+        findsOneWidget,
+      );
+      expect(find.text(hint), findsOneWidget);
+      expect(controller.activeMeasurementMetric, isNull);
+      await tester.tap(
+        find.text(locale.languageCode == 'zh' ? '取消' : 'Cancel'),
+      );
+      await tester.pumpAndSettle();
+      expect(controller.activeMeasurementMetric, isNull);
+    }
+  });
+
   testWidgets('home and all-data hide old physiology while keeping activity', (
     tester,
   ) async {

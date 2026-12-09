@@ -63,9 +63,15 @@ void main() {
       'name': '  SD-\u0000WATCH-W9S\uFFFD  ',
     });
     final w9 = DeviceInfo.fromMap({'id': 'UUID-2', 'name': 'sd_watch_w9'});
+    final w9Pro = DeviceInfo.fromMap({
+      'id': 'veepoo:UUID-3',
+      'name': '  SD-\u0000WATCH-W9 Pro\uFFFD  ',
+    });
 
     expect(w9s.name, 'SD-Watch-W9S');
     expect(w9.name, 'SD-Watch-W9');
+    expect(w9Pro.name, 'SD-Watch-W9Pro');
+    expect(w9Pro.isWatch, isTrue);
   });
 
   test('missing model falls back to the final Bluetooth name segment', () {
@@ -316,7 +322,13 @@ void main() {
       source,
       contains('guard samples.count > 1, hasConvertedSignal else'),
     );
-    expect(source, contains('emit("measurementProgress", progressPayload)'));
+    expect(
+      source,
+      contains(
+        'emitW9Measurement("measurementProgress", progressPayload, request: request)',
+      ),
+    );
+    expect(source, contains('guard ownsW9Measurement(request)'));
     expect(source, contains('case .start, .testing, .notLead:'));
     expect(
       source,

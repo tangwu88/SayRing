@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/services.dart';
 
+import '../domain/ecg_waveform.dart';
 import '../domain/feature_models.dart';
 import '../domain/models.dart';
 import '../domain/wellness_release_policy.dart';
@@ -23,6 +24,7 @@ class YuchengWearableBridge
     YuchengProductClient? client,
     this.activitySleepOnly = false,
     this.healthReadTimeout = const Duration(seconds: 8),
+    this.ecgReadingDuration = const Duration(seconds: 60),
     this.initialHealthSettleDelay = const Duration(seconds: 3),
     this.capabilityRetryDelay = const Duration(milliseconds: 500),
     this.deviceInfoSettleDelay = const Duration(seconds: 2),
@@ -36,6 +38,7 @@ class YuchengWearableBridge
   final YuchengProductClient _client;
   final YuchengSavedDeviceStore _savedDeviceStore;
   final Duration healthReadTimeout;
+  final Duration ecgReadingDuration;
   final Duration initialHealthSettleDelay;
   final Duration capabilityRetryDelay;
   final Duration deviceInfoSettleDelay;
@@ -58,6 +61,21 @@ class YuchengWearableBridge
   HealthMetric? _activeMeasurementMetric;
   DateTime? _measurementStartedAt;
   int? _activeSportType;
+
+  Timer? _ecgTimer;
+  bool _ecgStarted = false;
+  bool _ecgFinishing = false;
+  int? _ecgFrequency;
+  final _ecgSamples = <num>[];
+  final _ecgValues = <String, num>{};
+
+  bool get _isW8 =>
+      _deviceId != null &&
+      WearableSdkSource.watchFamilyForName(_scannedNames[_deviceId] ?? '') ==
+          WearableSdkSource.yucheng;
+
+  bool _isW8SpotMetric(HealthMetric metric) =>
+      _isW8 && WellnessReleasePolicy.watchMeasurementMetrics.contains(metric);
 
   @override
   Stream<WearableEvent> get events => _events.stream;
@@ -393,6 +411,7 @@ class YuchengWearableBridge
   }
 
   void _invalidateDeviceSession() {
+    _clearEcg();
     _connectionGeneration += 1;
     _deviceId = null;
     _firmware = '';
@@ -443,6 +462,7 @@ class YuchengWearableBridge
         final reported = YuchengPayloadMapper.capabilities(
           flags,
           activitySleepOnly: activitySleepOnly,
+          watchMeasurements: _isW8,
         );
         if (reported.metrics.isNotEmpty || reported.features.isNotEmpty) {
           _capabilities = reported;
@@ -497,7 +517,10 @@ class YuchengWearableBridge
         YuchengHealthDataType.heartRate,
         YuchengHealthDataType.bloodPressure,
         YuchengHealthDataType.combined,
-      ],
+      ] else if (_isW8 &&
+          _capabilities?.supportsHistoryMetric(HealthMetric.bloodPressure) ==
+              true)
+        YuchengHealthDataType.bloodPressure,
     ]) {
       final result = await _client
           .health(type)
@@ -531,17 +554,38 @@ class YuchengWearableBridge
   };
   @override
   Future<void> startMeasurement(HealthMetric metric) async {
-    _connectedId;
-    if (activitySleepOnly) throw _unsupported();
-    final type = _measurements[metric];
-    if (type == null) throw _unsupported();
+    final id = _connectedId;
+    final watchSpotCheck = _isW8SpotMetric(metric);
+    if (activitySleepOnly && !watchSpotCheck) throw _unsupported();
+    if (watchSpotCheck &&
+        _capabilities?.manualMetrics?.contains(metric) != true) {
+      throw _unsupported();
+    }
+    if (_activeMeasurementMetric != null) {
+      throw PlatformException(
+        code: 'MEASUREMENT_DEVICE_BUSY',
+        message: '手表正忙，请稍后再测量',
+      );
+    }
+    final generation = _connectionGeneration;
+    final startedAt = DateTime.now().toUtc();
     _activeMeasurementMetric = metric;
-    _measurementStartedAt = DateTime.now().toUtc();
+    _measurementStartedAt = startedAt;
     try {
-      _require(await _client.measure(enabled: true, type: type));
+      if (watchSpotCheck && metric == HealthMetric.ecg) {
+        await _startEcg(id, generation, startedAt);
+      } else {
+        final type = _measurements[metric];
+        if (type == null) throw _unsupported();
+        _require(await _client.measure(enabled: true, type: type));
+      }
+      _requireDeviceSession(generation, id);
     } catch (_) {
-      _activeMeasurementMetric = null;
-      _measurementStartedAt = null;
+      if (_ownsMeasurement(id, generation, metric, startedAt)) {
+        _clearEcg();
+        _activeMeasurementMetric = null;
+        _measurementStartedAt = null;
+      }
       rethrow;
     }
   }
@@ -549,14 +593,229 @@ class YuchengWearableBridge
   @override
   Future<void> stopMeasurement(HealthMetric metric) async {
     _connectedId;
-    if (activitySleepOnly) throw _unsupported();
-    final type = _measurements[metric];
-    if (type == null) throw _unsupported();
+    final watchSpotCheck = _isW8SpotMetric(metric);
+    if (activitySleepOnly && !watchSpotCheck) throw _unsupported();
+    if (watchSpotCheck && _activeMeasurementMetric != metric) return;
     if (_activeMeasurementMetric == metric) {
       _activeMeasurementMetric = null;
       _measurementStartedAt = null;
     }
+    if (metric == HealthMetric.ecg) {
+      final client = _client;
+      final shouldStop = _ecgStarted && !_ecgFinishing;
+      _clearEcg();
+      if (shouldStop && client is YuchengEcgClient) {
+        _require(await (client as YuchengEcgClient).stopEcg());
+      }
+      return;
+    }
+    final type = _measurements[metric];
+    if (type == null) throw _unsupported();
     _require(await _client.measure(enabled: false, type: type));
+  }
+
+  bool _ownsMeasurement(
+    String id,
+    int generation,
+    HealthMetric metric,
+    DateTime? startedAt,
+  ) =>
+      _isCurrentDeviceSession(generation, id) &&
+      _activeMeasurementMetric == metric &&
+      startedAt != null &&
+      startedAt == _measurementStartedAt;
+
+  void _clearEcg() {
+    _ecgTimer?.cancel();
+    _ecgTimer = null;
+    _ecgStarted = false;
+    _ecgFinishing = false;
+    _ecgFrequency = null;
+    _ecgSamples.clear();
+    _ecgValues.clear();
+  }
+
+  Future<int?> _readEcgFrequency(YuchengEcgClient client, String id) async {
+    try {
+      final rate = await client
+          .ecgSampleRate(id)
+          .timeout(deviceInfoReadTimeout);
+      if (rate.status == 0) return rate.data;
+    } catch (_) {
+      // A later read can recover the genuine frequency after recording stops.
+    }
+    return null;
+  }
+
+  Future<void> _startEcg(String id, int generation, DateTime startedAt) async {
+    final client = _client;
+    if (client is! YuchengEcgClient) throw _unsupported();
+    final ecg = client as YuchengEcgClient;
+    final rate = await _readEcgFrequency(ecg, id);
+    if (!_ownsMeasurement(id, generation, HealthMetric.ecg, startedAt)) return;
+    _ecgFrequency = rate;
+    _ecgStarted = true;
+    _require(await ecg.startEcg().timeout(healthReadTimeout));
+    if (!_ownsMeasurement(id, generation, HealthMetric.ecg, startedAt)) return;
+    _ecgTimer = Timer(ecgReadingDuration, () {
+      if (_ownsMeasurement(id, generation, HealthMetric.ecg, startedAt)) {
+        unawaited(_finishEcg());
+      }
+    });
+  }
+
+  bool _handleEcgEvent(String type, Map<String, Object?> event) {
+    if (_activeMeasurementMetric != HealthMetric.ecg) return false;
+    final filter =
+        event['deviceRealECGFilteredData'] ??
+        (type == 'deviceRealECGFilteredData' ? event['data'] : null);
+    if (filter is List) {
+      if (!_ecgStarted || _ecgFinishing) return true;
+      if (filter.isEmpty || filter.any((v) => v is! num || !v.isFinite)) {
+        return true;
+      }
+      final samples = filter.cast<num>();
+      if (_ecgSamples.length + samples.length > 120000) return true;
+      _ecgSamples.addAll(samples);
+      final rate = _ecgFrequency;
+      _events.add(
+        WearableEvent(
+          type: 'measurementProgress',
+          payload: {
+            'metric': HealthMetric.ecg.wireName,
+            'deviceId': _connectedId,
+            if (rate != null) ...{
+              'frequency': rate,
+              'progress':
+                  (_ecgSamples.length *
+                          100000 ~/
+                          (rate * ecgReadingDuration.inMilliseconds))
+                      .clamp(0, 99),
+              'samples': samples,
+            },
+          },
+        ),
+      );
+      return true;
+    }
+    if (type == 'deviceRealBloodPressure') {
+      final values = event['deviceRealBloodPressure'] ?? event['data'];
+      if (_ecgStarted && !_ecgFinishing && values is Map) {
+        _readEcgSummaries(values['heartRate'], values['hrv']);
+      }
+      return true;
+    }
+    if (_ecgStarted && !_ecgFinishing) {
+      _readEcgSummaries(null, event['deviceRealECGAlgorithmHRV']);
+      if (event.containsKey('deviceEndECG') || type == 'deviceEndECG') {
+        unawaited(_finishEcg());
+      }
+    }
+    return type.startsWith('deviceRealECG') || type == 'deviceEndECG';
+  }
+
+  void _readEcgSummaries(Object? rawHeart, Object? rawHrv) {
+    final heart = _number(rawHeart);
+    final hrv = _number(rawHrv);
+    if (heart != null && heart >= 30 && heart <= 210) {
+      _ecgValues['meanHeartRate'] = heart;
+    }
+    if (hrv != null && hrv >= 1 && hrv <= 250) {
+      _ecgValues['averageHRV'] = hrv;
+    }
+  }
+
+  Future<void> _finishEcg() async {
+    final id = _deviceId;
+    final generation = _connectionGeneration;
+    final startedAt = _measurementStartedAt;
+    final client = _client;
+    if (id == null || _ecgFinishing || client is! YuchengEcgClient) return;
+    bool current() =>
+        _ownsMeasurement(id, generation, HealthMetric.ecg, startedAt);
+    if (!current()) return;
+    final ecg = client as YuchengEcgClient;
+    _ecgFinishing = true;
+    _ecgTimer?.cancel();
+    try {
+      _require(await ecg.stopEcg().timeout(healthReadTimeout));
+      if (!current()) return;
+      final rate = _ecgFrequency ?? await _readEcgFrequency(ecg, id);
+      if (!current()) return;
+      if (rate == null ||
+          !hasUsableEcgSignal(_ecgSamples, sampleFrequency: rate)) {
+        _emitW8MeasurementFailure(
+          id,
+          HealthMetric.ecg,
+          '心电信号不完整，请正确佩戴并持续接触电极后重试',
+        );
+        return;
+      }
+      try {
+        final result = await ecg.ecgResult().timeout(healthReadTimeout);
+        if (!current()) return;
+        if (result.status == 0) {
+          _readEcgSummaries(
+            result.data?['meanHeartRate'],
+            result.data?['averageHRV'],
+          );
+        }
+      } catch (_) {
+        // Genuine live summaries can accompany the confirmed waveform.
+      }
+      if (!current()) return;
+      if (_ecgValues.isEmpty) {
+        _emitW8MeasurementFailure(id, HealthMetric.ecg, '心电测量未返回有效结果，请重试');
+        return;
+      }
+      final now = DateTime.now();
+      final record = HealthRecord(
+        id: 'yc-ecg-${startedAt!.microsecondsSinceEpoch}',
+        metric: HealthMetric.ecg,
+        values: {..._ecgValues, 'sampleFrequency': rate},
+        unit: '',
+        measuredAt: now.toUtc(),
+        timezone: _timezoneOffset(now.timeZoneOffset),
+        deviceId: id,
+        firmwareVersion: _firmware,
+        quality: 'device_reported',
+        source: MeasurementSource.wearable,
+        origin: MeasurementOrigin.appMeasurement,
+        rawVersion: 2,
+        samples: List<num>.of(_ecgSamples),
+      );
+      _events.add(
+        WearableEvent(type: 'healthRecord', payload: record.toJson()),
+      );
+    } catch (_) {
+      if (current()) {
+        _emitW8MeasurementFailure(id, HealthMetric.ecg, '本次心电测量未完成，请正确佩戴后重试');
+      }
+    } finally {
+      if (current()) {
+        _clearEcg();
+        _activeMeasurementMetric = null;
+        _measurementStartedAt = null;
+      }
+    }
+  }
+
+  void _emitW8MeasurementFailure(
+    String id,
+    HealthMetric metric,
+    String message,
+  ) {
+    _events.add(
+      WearableEvent(
+        type: 'error',
+        payload: {
+          'code': 'MEASUREMENT_FAILED',
+          'metric': metric.wireName,
+          'deviceId': id,
+          'message': message,
+        },
+      ),
+    );
   }
 
   static const _sports = {
@@ -721,6 +980,9 @@ class YuchengWearableBridge
       'deviceRealTemperature',
       'deviceRealBloodGlucose',
       'deviceRealHRV',
+      'deviceRealECGFilteredData',
+      'deviceRealECGData',
+      'deviceEndECG',
       'deviceHealthDataMeasureStateChange',
       'deviceSportStateChange',
       'deviceRealSport',
@@ -747,7 +1009,14 @@ class YuchengWearableBridge
       // battery value.
       _invalidateDeviceSession();
     }
+    if (_handleEcgEvent(type, event)) return;
+    final w8Pressure =
+        _isW8SpotMetric(HealthMetric.bloodPressure) &&
+        _activeMeasurementMetric == HealthMetric.bloodPressure &&
+        (type == 'deviceRealBloodPressure' ||
+            type == 'deviceHealthDataMeasureStateChange');
     if (activitySleepOnly &&
+        !w8Pressure &&
         (type == 'deviceHealthDataMeasureStateChange' ||
             (type.startsWith('deviceReal') && type != 'deviceRealSport'))) {
       return;
@@ -764,7 +1033,7 @@ class YuchengWearableBridge
       'deviceRealHeartRate' => _liveHealthRecord(HealthMetric.heartRate, {
         'value': _number(payload['value']),
       }),
-      'deviceRealBloodPressure' =>
+      'deviceRealBloodPressure' when !activitySleepOnly || w8Pressure =>
         _liveHealthRecord(HealthMetric.bloodPressure, {
           'systolic': _number(payload['systolicBloodPressure']),
           'diastolic': _number(payload['diastolicBloodPressure']),
@@ -877,6 +1146,21 @@ class YuchengWearableBridge
       _ => values.containsKey('value'),
     };
     if (!hasRequiredValues) return null;
+    final watchSpotCheck =
+        _isW8SpotMetric(metric) && _activeMeasurementMetric == metric;
+    if (watchSpotCheck) {
+      final high = values['systolic'];
+      final low = values['diastolic'];
+      if (high == null ||
+          high < 60 ||
+          high > 300 ||
+          low == null ||
+          low < 20 ||
+          low > 200 ||
+          high <= low) {
+        return null;
+      }
+    }
     final now = DateTime.now();
     final record = HealthRecord(
       id: 'yc-live-${metric.wireName}-${now.toUtc().microsecondsSinceEpoch}',
@@ -889,6 +1173,7 @@ class YuchengWearableBridge
       firmwareVersion: _firmware,
       quality: 'device_reported',
       source: MeasurementSource.wearable,
+      origin: watchSpotCheck ? MeasurementOrigin.appMeasurement : null,
       rawVersion: 1,
     );
     return WearableEvent(type: 'healthRecord', payload: record.toJson());
@@ -896,7 +1181,7 @@ class YuchengWearableBridge
 
   void _handleMeasurementState(Map<String, Object?> payload) {
     final metric = _activeMeasurementMetric;
-    if (metric == null) return;
+    if (metric == null || metric == HealthMetric.ecg) return;
     final state = _number(payload['state'])?.toInt();
     if (state == 0) {
       unawaited(_finishMeasurementFromHistory(metric));
@@ -905,13 +1190,23 @@ class YuchengWearableBridge
     _events.add(
       WearableEvent(
         type: 'measurementProgress',
-        payload: {'metric': metric.wireName, 'progress': 0},
+        payload: {
+          'metric': metric.wireName,
+          'deviceId': _deviceId,
+          'progress': 0,
+        },
       ),
     );
   }
 
   Future<void> _finishMeasurementFromHistory(HealthMetric metric) async {
     final startedAt = _measurementStartedAt;
+    final id = _deviceId;
+    final generation = _connectionGeneration;
+    if (id == null) return;
+    bool current() => _ownsMeasurement(id, generation, metric, startedAt);
+    if (!current()) return;
+    final watchSpotCheck = _isW8SpotMetric(metric);
     final type = switch (metric) {
       HealthMetric.heartRate => YuchengHealthDataType.heartRate,
       HealthMetric.bloodPressure => YuchengHealthDataType.bloodPressure,
@@ -924,30 +1219,45 @@ class YuchengWearableBridge
     if (type == null) return;
     try {
       final result = await _client.health(type).timeout(healthReadTimeout);
-      if (_activeMeasurementMetric != metric) return;
+      if (!current()) return;
       _require(result);
       final records =
           YuchengPayloadMapper.healthRecords(
-              deviceId: _connectedId,
+              deviceId: id,
               firmwareVersion: _firmware,
               rowsByType: {type: result.data ?? const []},
             ).where((record) => record.metric == metric).toList()
             ..sort((a, b) => b.measuredAt.compareTo(a.measuredAt));
       final record = records.firstOrNull;
-      if (record != null &&
-          (startedAt == null ||
-              !record.measuredAt.isBefore(
-                startedAt.subtract(const Duration(minutes: 2)),
-              ))) {
+      final earliest = watchSpotCheck
+          ? DateTime.fromMillisecondsSinceEpoch(
+              startedAt!.millisecondsSinceEpoch ~/ 1000 * 1000,
+              isUtc: true,
+            )
+          : startedAt!.subtract(const Duration(minutes: 2));
+      if (record != null && !record.measuredAt.isBefore(earliest)) {
         _activeMeasurementMetric = null;
         _measurementStartedAt = null;
         _events.add(
-          WearableEvent(type: 'healthRecord', payload: record.toJson()),
+          WearableEvent(
+            type: 'healthRecord',
+            payload:
+                (watchSpotCheck
+                        ? record.copyWith(
+                            origin: MeasurementOrigin.appMeasurement,
+                          )
+                        : record)
+                    .toJson(),
+          ),
         );
         return;
       }
     } catch (_) {
-      if (_activeMeasurementMetric != metric) return;
+      if (!current()) return;
+    }
+    if (watchSpotCheck) {
+      // A real-time result can still follow the stopped status.
+      return;
     }
     _activeMeasurementMetric = null;
     _measurementStartedAt = null;

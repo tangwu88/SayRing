@@ -420,8 +420,8 @@ class AppController extends ChangeNotifier {
   final bool _allowAutomaticWearableRestore;
   final SaydianApi _api;
   final WellnessReleasePolicy _baseHealthReleasePolicy;
-  WellnessReleasePolicy get healthReleasePolicy =>
-      _baseHealthReleasePolicy.forDevice(connectedDevice?.id);
+  WellnessReleasePolicy get healthReleasePolicy => _baseHealthReleasePolicy
+      .forDevice(connectedDevice?.id, name: connectedDevice?.name);
   U19HealthFeatureService? _u19HealthFeatureService;
   ReadOnlyHealthFeatureService? _readOnlyHealthFeatureService;
   int _healthReadUiGeneration = 0;
@@ -2086,8 +2086,16 @@ class AppController extends ChangeNotifier {
 
   Map<HealthMetric, HealthRecord> get latestByMetric {
     final result = <HealthMetric, HealthRecord>{};
+    final policy = healthReleasePolicy;
     for (final record in healthRecords) {
-      if (!isMetricAvailableInRelease(record.metric)) continue;
+      if (!policy.allowsMetric(record.metric)) continue;
+      if (policy.hasWatchMeasurementScope &&
+          WellnessReleasePolicy.watchMeasurementMetrics.contains(
+            record.metric,
+          ) &&
+          !policy.isCurrentWatchMeasurementRecord(record)) {
+        continue;
+      }
       if (record.metric == HealthMetric.sleep &&
           !hasSaneWearableTransportValues(record)) {
         continue;
@@ -2139,10 +2147,18 @@ class AppController extends ChangeNotifier {
         const {'R7Pro', 'HR05', 'R7Ultra'}.contains(device.model);
   }
 
-  // 睡眠概览是账号历史的查看入口，所有型号都显示，断连或未收到睡眠包也不隐藏。
-  // 入口可见不等于设备支持采集；同步、测量、数据归属仍按原有真实能力与账号校验。
+  // 睡眠历史的查看权限独立于首页卡片和设备采集能力。
   bool get canOpenSleepOverview =>
       isMetricAvailableInRelease(HealthMetric.sleep);
+
+  bool get showHomeSleepOverview {
+    final device = connectedDevice ?? rememberedDevice;
+    if (device == null) return canOpenSleepOverview;
+    final source = device.sdkSource;
+    return canOpenSleepOverview &&
+        WearableSdkSource.watchFamilyForName(device.name) != source &&
+        WearableSdkSource.watchFamilyForName(device.model ?? '') != source;
+  }
 
   bool get canBrowseSavedActivity =>
       isMetricAvailableInRelease(HealthMetric.steps) &&
@@ -2229,7 +2245,13 @@ class AppController extends ChangeNotifier {
       _currentRingAllowsMetric(metric) &&
       connectedDevice != null &&
       _hasResolvedDeviceCapabilities &&
-      capabilities?.supportsManualMeasurement(metric) == true;
+      _supportsManualHealthMetric(metric);
+
+  bool _supportsManualHealthMetric(HealthMetric metric) =>
+      healthReleasePolicy.hasWatchMeasurementScope &&
+          WellnessReleasePolicy.watchMeasurementMetrics.contains(metric)
+      ? capabilities?.manualMetrics?.contains(metric) == true
+      : capabilities?.supportsManualMeasurement(metric) == true;
 
   List<Map<String, Object?>> get pendingCareInvitations =>
       careInvitations.where(_isPendingCareInvitation).toList(growable: false);
@@ -5542,7 +5564,7 @@ class AppController extends ChangeNotifier {
       return reject('请先连接戒指');
     }
     if (!_currentRingAllowsMetric(metric) ||
-        !(capabilities?.supportsManualMeasurement(metric) ?? false)) {
+        !_supportsManualHealthMetric(metric)) {
       return reject('当前设备不支持${metric.label}测量');
     }
     if (isDeviceHistorySyncing) {
@@ -5922,14 +5944,23 @@ class AppController extends ChangeNotifier {
     required DateTime start,
     required DateTime end,
   }) async {
-    if (!isMetricAvailableInRelease(metric)) return const [];
+    final policy = healthReleasePolicy;
+    if (!policy.allowsMetric(metric)) return const [];
+    final watchId =
+        policy.hasWatchMeasurementScope &&
+            WellnessReleasePolicy.watchMeasurementMetrics.contains(metric)
+        ? policy.deviceId
+        : null;
     final generation = _sessionGeneration;
     final records = await _healthStore.range(
       metric: metric,
       start: start,
       end: end,
     );
-    if (!_isCurrentSessionGeneration(generation)) return const [];
+    if (!_isCurrentSessionGeneration(generation) ||
+        (watchId != null && connectedDevice?.id != watchId)) {
+      return const [];
+    }
     return deduplicateHealthRecords(
       ringPreferredHealthRecords(
         _releaseRecords(records.where(hasSaneWearableTransportValues)),
@@ -5960,6 +5991,9 @@ class AppController extends ChangeNotifier {
     measurementErrorMessage =
         connectedDevice?.sdkSource == WearableSdkSource.urion
         ? '未收到新的测量结果，请先确认手表已结束测量'
+        : healthReleasePolicy.hasWatchMeasurementScope &&
+              WellnessReleasePolicy.watchMeasurementMetrics.contains(metric)
+        ? '长时间未收到有效结果，请戴好手表后重试'
         : '长时间未检测到有效结果，请确认戒指已贴合手指后重新测量';
     errorMessage = measurementErrorMessage;
     if (deviceState == DeviceConnectionState.measuring) {

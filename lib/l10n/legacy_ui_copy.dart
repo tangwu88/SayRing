@@ -2526,6 +2526,39 @@ const legacyUiEnglish = <String, String>{
   "请戴好戒指并保持静止\n等待戒指返回测量结果":
       "Wear your device snugly and keep still\nWaiting for its result",
   "请戴好手表并保持静止。": "Wear your watch snugly and keep still.",
+  "戴好手表，放松并保持手臂静止。若表带充气时感到不适，请结束测量。":
+      "Wear your watch snugly and keep your arm still. End the reading if the band inflates and feels uncomfortable.",
+  "手表电量不足，请充电后再测量": "Charge your watch before trying another reading.",
+  "在手表上测完血压后，可同步到这里。":
+      "Take a blood pressure reading on your watch, then sync it here.",
+  "同步手表血压": "Sync watch blood pressure",
+  "戴好手表，将另一只手的手指持续贴在心电电极上。":
+      "Wear your watch snugly and keep a finger from your other hand on the ECG electrode.",
+  "未检测到电极接触，请让手指贴紧手表电极。":
+      "No contact detected. Keep your finger firmly on the watch electrode.",
+  "测量完成": "Reading complete",
+  "手表连接已变化，请重新打开测量":
+      "The watch connection changed. Reopen the measurement to try again.",
+  "手表正忙，请稍后再测量": "Your watch is busy. Please try again shortly.",
+  "请连接手表后再测量": "Connect your watch before starting a reading.",
+  "长时间未收到有效结果，请戴好手表后重试":
+      "No valid result arrived. Wear your watch snugly and try again.",
+  "本次测量未完成，请重试": "The reading did not finish. Please try again.",
+  "血压测量未返回有效结果，请重试":
+      "No valid blood pressure result was returned. Please try again.",
+  "本次血压测量未完成，请戴好手表后重试":
+      "The blood pressure reading did not finish. Wear your watch snugly and try again.",
+  "当前手表暂不支持从 App 开始血压测量":
+      "Your watch does not support starting blood pressure readings from the app.",
+  "血压测量状态异常，请重试":
+      "The blood pressure reading was interrupted. Please try again.",
+  "心电测量未返回有效结果，请重试": "No valid ECG result was returned. Please try again.",
+  "心电信号不完整，请正确佩戴并持续接触电极后重试":
+      "The ECG signal was incomplete. Wear your watch snugly and keep your finger on the electrode.",
+  "本次心电测量未完成，请正确佩戴后重试":
+      "The ECG reading did not finish. Wear your watch snugly and try again.",
+  "当前手表暂不支持从 App 开始心电测量":
+      "Your watch does not support starting ECG readings from the app.",
   "请戴好手表，保持手臂静止，等待测量完成":
       "Wear your watch snugly and keep your arm still until it finishes.",
   "请打开手机系统设置→蓝牙，暂时断开戒指":

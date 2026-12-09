@@ -29,7 +29,8 @@ class HealthPage extends StatelessWidget {
         .where(controller.shouldShowHealthMetric)
         .toList(growable: false);
     final calibrationMetrics = <HealthMetric>[
-      if (controller.canMeasureHealthMetric(HealthMetric.bloodPressure))
+      if (!controller.healthReleasePolicy.hasWatchMeasurementScope &&
+          controller.canMeasureHealthMetric(HealthMetric.bloodPressure))
         HealthMetric.bloodPressure,
       if (controller.canMeasureHealthMetric(HealthMetric.bloodGlucose))
         HealthMetric.bloodGlucose,
@@ -204,6 +205,48 @@ Future<bool> _confirmU19Reading(
   return await controller.confirmU19MeasurementIdle() && context.mounted;
 }
 
+Future<bool> _confirmWatchReading(
+  BuildContext context,
+  AppController controller,
+  HealthMetric metric,
+) async {
+  final owner = healthUiOwnerKey(controller);
+  final target = controller.connectedDevice?.id;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      key: const Key('watch-measurement-confirmation'),
+      scrollable: true,
+      title: Text(
+        context.l10n.metricMeasurement(context.l10n.metricName(metric)),
+      ),
+      content: Text(
+        uiCopy(
+          context,
+          metric == HealthMetric.ecg
+              ? '戴好手表，将另一只手的手指持续贴在心电电极上。'
+              : '戴好手表，放松并保持手臂静止。若表带充气时感到不适，请结束测量。',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialog, false),
+          child: Text(context.l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialog, true),
+          child: Text(uiCopy(context, '开始测量')),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true &&
+      context.mounted &&
+      healthUiOwnerKey(controller) == owner &&
+      controller.connectedDevice?.id == target &&
+      controller.canMeasureHealthMetric(metric);
+}
+
 Future<void> _showHealthMeasurementDialog(
   BuildContext context,
   AppController controller,
@@ -215,11 +258,22 @@ Future<void> _showHealthMeasurementDialog(
     return;
   }
   if (!context.mounted) return;
+  final isSupportedWatch =
+      controller.healthReleasePolicy.hasWatchMeasurementScope &&
+      WellnessReleasePolicy.watchMeasurementMetrics.contains(metric);
+  if (isSupportedWatch &&
+      !await _confirmWatchReading(context, controller, metric)) {
+    return;
+  }
+  if (!context.mounted) return;
   await showDialog<void>(
     context: context,
     barrierDismissible: false,
-    builder: (_) =>
-        _HealthMeasurementDialog(controller: controller, metric: metric),
+    builder: (_) => _HealthMeasurementDialog(
+      controller: controller,
+      metric: metric,
+      isSupportedWatch: isSupportedWatch,
+    ),
   );
 }
 
@@ -227,10 +281,12 @@ class _HealthMeasurementDialog extends StatefulWidget {
   const _HealthMeasurementDialog({
     required this.controller,
     required this.metric,
+    required this.isSupportedWatch,
   });
 
   final AppController controller;
   final HealthMetric metric;
+  final bool isSupportedWatch;
 
   @override
   State<_HealthMeasurementDialog> createState() =>
@@ -246,6 +302,8 @@ class _HealthMeasurementDialogState extends State<_HealthMeasurementDialog> {
   int? _ownedOperation;
   Timer? _waitTicker;
   Stopwatch? _waitStopwatch;
+  late final (bool, String?, String?) _readingOwner;
+  late final String? _readingDevice;
 
   bool get _ownsMeasurement =>
       _ownedOperation == widget.controller.measurementOperationToken;
@@ -253,6 +311,11 @@ class _HealthMeasurementDialogState extends State<_HealthMeasurementDialog> {
   @override
   void initState() {
     super.initState();
+    if (widget.isSupportedWatch) {
+      // Take the snapshot before the first frame or any wearer input.
+      _readingOwner = healthUiOwnerKey(widget.controller);
+      _readingDevice = widget.controller.connectedDevice?.id;
+    }
     // 拒绝启动不是测量中；先建立对话框，再展示控制器返回的明确失败。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_stopping) unawaited(_start());
@@ -261,6 +324,12 @@ class _HealthMeasurementDialogState extends State<_HealthMeasurementDialog> {
 
   Future<void> _start() async {
     if (!mounted || _stopping) return;
+    if (widget.isSupportedWatch &&
+        (_readingOwner != healthUiOwnerKey(widget.controller) ||
+            _readingDevice != widget.controller.connectedDevice?.id)) {
+      setState(() => _startFailure = '手表连接已变化，请重新打开测量');
+      return;
+    }
     final request = ++_startRequest;
     setState(() => _startFailure = null);
     _stopWaitClock();
@@ -393,7 +462,16 @@ class _HealthMeasurementDialogState extends State<_HealthMeasurementDialog> {
           final isU19 =
               widget.controller.connectedDevice?.sdkSource ==
               WearableSdkSource.urion;
-          final waitingMessage = isU19
+          final waitingMessage = widget.isSupportedWatch
+              ? uiCopy(
+                  context,
+                  widget.metric == HealthMetric.bloodPressure
+                      ? '请戴好手表，保持手臂静止，等待测量完成'
+                      : widget.controller.measurementWearConfirmed
+                      ? '戴好手表，将另一只手的手指持续贴在心电电极上。'
+                      : '未检测到电极接触，请让手指贴紧手表电极。',
+                )
+              : isU19
               ? uiCopy(
                   context,
                   widget.controller.measurementAwaitingResult
@@ -437,6 +515,13 @@ class _HealthMeasurementDialogState extends State<_HealthMeasurementDialog> {
                   ),
                   _ => uiCopy(context, "请戴好戒指并保持静止\n等待戒指返回测量结果"),
                 };
+          final hasWatchEcgResult =
+              widget.isSupportedWatch &&
+              isNew &&
+              widget.metric == HealthMetric.ecg;
+          final waveform = hasWatchEcgResult
+              ? record.samples
+              : widget.controller.measurementSamples;
           return AlertDialog(
             title: Text(
               context.l10n.metricMeasurement(
@@ -462,13 +547,15 @@ class _HealthMeasurementDialogState extends State<_HealthMeasurementDialog> {
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    isNew
+                    hasWatchEcgResult
+                        ? uiCopy(context, '测量完成')
+                        : isNew
                         ? '${_healthDisplayValue(record, widget.controller)} ${_healthDisplayUnit(widget.metric, record, widget.controller)}'
                         : failed
                         ? appStatusCopy(
                             failure,
                             context: context,
-                            genericDevice: isU19,
+                            genericDevice: isU19 || widget.isSupportedWatch,
                           )
                         : waitingMessage,
                     textAlign: TextAlign.center,
@@ -514,10 +601,10 @@ class _HealthMeasurementDialogState extends State<_HealthMeasurementDialog> {
                       },
                     ),
                   ],
-                  if (!isNew &&
+                  if ((!isNew || hasWatchEcgResult) &&
                       !failed &&
                       widget.metric == HealthMetric.ecg &&
-                      widget.controller.measurementSamples.length > 1) ...[
+                      waveform.length > 1) ...[
                     const SizedBox(height: 14),
                     Container(
                       height: 160,
@@ -529,9 +616,13 @@ class _HealthMeasurementDialogState extends State<_HealthMeasurementDialog> {
                       ),
                       child: CustomPaint(
                         painter: _LiveEcgPainter(
-                          widget.controller.measurementSamples,
-                          sampleFrequency:
-                              widget.controller.measurementSampleFrequency,
+                          waveform,
+                          sampleFrequency: hasWatchEcgResult
+                              ? (record.values['sampleFrequency']?.toInt() ??
+                                    widget
+                                        .controller
+                                        .measurementSampleFrequency)
+                              : widget.controller.measurementSampleFrequency,
                         ),
                       ),
                     ),
@@ -698,6 +789,11 @@ class _HealthRow extends StatelessWidget {
         : supported == false
         ? uiCopy(context, "当前戒指暂不支持在 App 中测量")
         : uiCopy(context, "暂无测量记录");
+    final recordedEcg =
+        record != null &&
+        metric == HealthMetric.ecg &&
+        controller.healthReleasePolicy.isCurrentWatchMeasurementRecord(record!);
+    final unit = _healthDisplayUnit(metric, record, controller);
     final icon = switch (metric) {
       HealthMetric.heartRate => Icons.favorite_rounded,
       HealthMetric.bloodOxygen => Icons.water_drop_rounded,
@@ -776,19 +872,22 @@ class _HealthRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    _healthDisplayValue(record, controller),
+                    recordedEcg
+                        ? uiCopy(context, '已记录')
+                        : _healthDisplayValue(record, controller),
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w900,
                     ),
                   ),
-                  Text(
-                    _healthDisplayUnit(metric, record, controller),
-                    style: const TextStyle(
-                      color: SaydianColors.muted,
-                      fontSize: 14,
+                  if (unit.isNotEmpty)
+                    Text(
+                      unit,
+                      style: const TextStyle(
+                        color: SaydianColors.muted,
+                        fontSize: 14,
+                      ),
                     ),
-                  ),
                 ],
               ),
               const SizedBox(width: 8),

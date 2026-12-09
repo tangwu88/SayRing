@@ -14,6 +14,7 @@ class WellnessReleasePolicy {
     this.manualFeatures,
     this.u19Features,
     this.deviceId,
+    this.deviceName,
   });
 
   final bool enabled;
@@ -21,14 +22,30 @@ class WellnessReleasePolicy {
   final ManualHealthFeatures? manualFeatures;
   final U19HealthFeatures? u19Features;
   final String? deviceId;
+  final String? deviceName;
   bool get isU19 => deviceId?.startsWith('urion:') == true;
-  WellnessReleasePolicy forDevice(String? id) => WellnessReleasePolicy(
-    enabled: enabled,
-    readOnlyFeatures: readOnlyFeatures,
-    manualFeatures: manualFeatures,
-    u19Features: u19Features,
-    deviceId: id,
-  );
+  WearableSdkSource? get _scopedWatch {
+    if (!enabled) return null;
+    final name = deviceName ?? '';
+    final family = WearableSdkSource.watchFamilyForName(name);
+    if (family != WearableSdkSource.yucheng &&
+        family != WearableSdkSource.veepoo) {
+      return null;
+    }
+    return deviceId?.startsWith('${family!.name}:') == true ? family : null;
+  }
+
+  bool get hasWatchMeasurementScope => _scopedWatch != null;
+
+  WellnessReleasePolicy forDevice(String? id, {String? name}) =>
+      WellnessReleasePolicy(
+        enabled: enabled,
+        readOnlyFeatures: readOnlyFeatures,
+        manualFeatures: manualFeatures,
+        u19Features: u19Features,
+        deviceId: id,
+        deviceName: name,
+      );
 
   static const activitySleepMetrics = <HealthMetric>{
     HealthMetric.steps,
@@ -37,8 +54,14 @@ class WellnessReleasePolicy {
     HealthMetric.sleep,
   };
 
+  static const watchMeasurementMetrics = <HealthMetric>{
+    HealthMetric.bloodPressure,
+    HealthMetric.ecg,
+  };
+
   static const displayMetricOrder = <HealthMetric>[
     HealthMetric.bloodPressure,
+    HealthMetric.ecg,
     HealthMetric.heartRate,
     HealthMetric.hrv,
     HealthMetric.bloodOxygen,
@@ -55,6 +78,7 @@ class WellnessReleasePolicy {
           ...(isU19
               ? u19Features?.readMetrics ?? const <HealthMetric>{}
               : readOnlyFeatures?.metrics ?? const <HealthMetric>{}),
+          if (hasWatchMeasurementScope) ...watchMeasurementMetrics,
         }
       : null;
 
@@ -63,6 +87,7 @@ class WellnessReleasePolicy {
 
   bool allowsManualMeasurement(HealthMetric metric) =>
       !enabled ||
+      (hasWatchMeasurementScope && watchMeasurementMetrics.contains(metric)) ||
       (allowsMetric(metric) &&
           (isU19
                   ? u19Features?.manualMetrics.contains(metric)
@@ -111,6 +136,13 @@ class WellnessReleasePolicy {
         ? const {'value', 'skinTemperature'}
         : metric == HealthMetric.bloodPressure
         ? const {'systolic', 'diastolic', 'pulse'}
+        : metric == HealthMetric.ecg
+        ? const {
+            'meanHeartRate',
+            'averageHRV',
+            'averageTimeInterval',
+            'sampleFrequency',
+          }
         : const {'value', 'hours'};
     return Map.unmodifiable({
       for (final entry in values.entries)
@@ -121,6 +153,16 @@ class WellnessReleasePolicy {
 
   HealthRecord? projectRecord(HealthRecord record) {
     if (!enabled) return record;
+    if (hasWatchMeasurementScope &&
+        watchMeasurementMetrics.contains(record.metric)) {
+      if (!isCurrentWatchMeasurementRecord(record)) return null;
+      return record.copyWith(
+        values: projectValues(record.metric, record.values),
+        samples: record.metric == HealthMetric.ecg && record.rawVersion >= 2
+            ? record.samples
+            : const [],
+      );
+    }
     // 云端使用账号散列设备键；来源由已校验的回读字段保留，不能靠当前连接猜填。
     final policy = forDevice(
       record.deviceId.startsWith('urion:') ||
@@ -138,6 +180,16 @@ class WellnessReleasePolicy {
       sleepTimeline: timeline == null ? null : projectTimeline(timeline),
     );
   }
+
+  bool isCurrentWatchMeasurementRecord(HealthRecord record) =>
+      hasWatchMeasurementScope &&
+      record.deviceId == deviceId &&
+      record.source == MeasurementSource.wearable &&
+      watchMeasurementMetrics.contains(record.metric) &&
+      (record.origin == MeasurementOrigin.watchHistory ||
+          record.origin == MeasurementOrigin.appMeasurement) &&
+      record.sourceVendor == _scopedWatch?.name &&
+      record.sourceDeviceCategory == 'watch';
 
   SleepTimeline projectTimeline(SleepTimeline timeline) {
     if (!enabled) return timeline;

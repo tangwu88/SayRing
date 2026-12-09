@@ -8,11 +8,46 @@ import 'package:saydian_app/services/yucheng_product_client.dart';
 import 'package:saydian_app/services/yucheng_wearable_bridge.dart';
 
 void main() {
-  test('iOS W8 reads only activity and sleep from the SDK', () async {
-    final client = _FakeYuchengClient(
-      modelName: 'W8 Plus',
-      scannedName: 'W8 Plus 549D',
-    );
+  test(
+    'iOS W8 adds only supported watch readings to activity and sleep',
+    () async {
+      final client = _FakeYuchengClient(
+        modelName: 'W8 Plus',
+        scannedName: 'W8 Plus 549D',
+      );
+      final bridge = YuchengWearableBridge(
+        client: client,
+        activitySleepOnly: true,
+        initialHealthSettleDelay: Duration.zero,
+        savedDeviceStore: _MemoryYuchengSavedDeviceStore(),
+      );
+      await bridge.scanDevices();
+      await bridge.connect('YC-01', profile: _profile);
+      final caps = await bridge.getCapabilities();
+      expect(caps.metrics, {
+        HealthMetric.steps,
+        HealthMetric.distance,
+        HealthMetric.calories,
+        HealthMetric.sleep,
+        HealthMetric.bloodPressure,
+      });
+      expect(caps.manualMetrics, {HealthMetric.bloodPressure});
+      await bridge.syncHealthData();
+      expect(client.healthCalls, [
+        YuchengHealthDataType.step,
+        YuchengHealthDataType.sleep,
+        YuchengHealthDataType.bloodPressure,
+      ]);
+      await expectLater(
+        bridge.startMeasurement(HealthMetric.heartRate),
+        throwsA(isA<PlatformException>()),
+      );
+      await bridge.disconnect();
+    },
+  );
+
+  test('W8 manual pressure and ECG retain genuine SDK payloads', () async {
+    final client = _W8EcgClient();
     final bridge = YuchengWearableBridge(
       client: client,
       activitySleepOnly: true,
@@ -21,23 +56,59 @@ void main() {
     );
     await bridge.scanDevices();
     await bridge.connect('YC-01', profile: _profile);
+    final events = <WearableEvent>[];
+    final subscription = bridge.events.listen(events.add);
+    addTearDown(subscription.cancel);
     final caps = await bridge.getCapabilities();
-    expect(caps.metrics, {
-      HealthMetric.steps,
-      HealthMetric.distance,
-      HealthMetric.calories,
-      HealthMetric.sleep,
+    expect(caps.manualMetrics, {HealthMetric.bloodPressure, HealthMetric.ecg});
+    const pressure = {
+      'deviceRealBloodPressure': {
+        'systolicBloodPressure': 120,
+        'diastolicBloodPressure': 78,
+        'heartRate': 70,
+      },
+    };
+    void emitPressure() => client.emit(pressure);
+    emitPressure();
+    await pumpEventQueue();
+    expect(events.where((event) => event.type == 'healthRecord'), isEmpty);
+    await bridge.startMeasurement(HealthMetric.bloodPressure);
+    emitPressure();
+    await pumpEventQueue();
+    await bridge.startMeasurement(HealthMetric.ecg);
+    final samples = List<num>.generate(750, (i) => ((i % 25) - 12) / 100);
+    emitPressure();
+    client.emit({
+      'deviceRealECGData': [989],
+      'deviceRealECGFilteredData': samples,
     });
-    expect(caps.manualMetrics, isEmpty);
-    await bridge.syncHealthData();
-    expect(client.healthCalls, [
-      YuchengHealthDataType.step,
-      YuchengHealthDataType.sleep,
+    client.emit({'deviceEndECG': true});
+    await pumpEventQueue();
+    final records = events
+        .where((event) => event.type == 'healthRecord')
+        .map((event) => HealthRecord.fromJson(event.payload))
+        .toList();
+    expect(records.map((record) => record.metric), [
+      HealthMetric.bloodPressure,
+      HealthMetric.ecg,
     ]);
-    await expectLater(
-      bridge.startMeasurement(HealthMetric.heartRate),
-      throwsA(isA<PlatformException>()),
+    expect(
+      records.every(
+        (record) =>
+            record.origin == MeasurementOrigin.appMeasurement &&
+            record.deviceId == 'YC-01',
+      ),
+      isTrue,
     );
+    expect(records.first.values, {
+      'systolic': 120,
+      'diastolic': 78,
+      'pulse': 70,
+    });
+    expect(records.last.samples, samples);
+    expect(records.last.values['sampleFrequency'], 250);
+    await bridge.stopMeasurement(HealthMetric.ecg);
+    expect(client.ecgCalls, ['rate:YC-01', 'start', 'stop', 'result']);
     await bridge.disconnect();
   });
 
@@ -437,18 +508,11 @@ void main() {
   );
 
   test('recovers the final W8 blood pressure record after SDK stops', () async {
-    final now = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+    final history =
+        Completer<YuchengOperationResult<List<Map<String, Object?>>>>();
     final client = _FakeYuchengClient(
       modelName: 'W8S',
-      healthResult: Future.value(
-        YuchengOperationResult(0, [
-          {
-            'startTimeStamp': now,
-            'systolicBloodPressure': 121,
-            'diastolicBloodPressure': 79,
-          },
-        ]),
-      ),
+      healthResult: history.future,
     );
     final bridge = YuchengWearableBridge(
       client: client,
@@ -456,6 +520,7 @@ void main() {
     );
     await bridge.scanDevices();
     await bridge.connect('YC-01', profile: _profile);
+    await bridge.getCapabilities();
     await bridge.startMeasurement(HealthMetric.bloodPressure);
     final recordFuture = bridge.events.firstWhere(
       (event) => event.type == 'healthRecord',
@@ -467,9 +532,20 @@ void main() {
         'healthDataType': YuchengMeasurementType.bloodPressure,
       },
     });
+    history.complete(
+      YuchengOperationResult(0, [
+        {
+          'startTimeStamp':
+              DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000,
+          'systolicBloodPressure': 121,
+          'diastolicBloodPressure': 79,
+        },
+      ]),
+    );
 
     final record = HealthRecord.fromJson((await recordFuture).payload);
     expect(record.metric, HealthMetric.bloodPressure);
+    expect(record.origin, MeasurementOrigin.appMeasurement);
     expect(record.values, {'systolic': 121, 'diastolic': 79});
   });
 
@@ -648,6 +724,45 @@ const _profile = WearableUserProfile(
   age: 30,
   targetSteps: 10000,
 );
+
+class _W8EcgClient extends _FakeYuchengClient implements YuchengEcgClient {
+  _W8EcgClient()
+    : super(
+        modelName: 'W8 Ultra',
+        capabilityFlags: const {
+          'isSupportStep': true,
+          'isSupportBloodPressure': true,
+          'isSupportStartBloodPressureMeasurement': true,
+          'isSupportRealTimeECG': true,
+        },
+      );
+
+  final ecgCalls = <String>[];
+
+  @override
+  Future<YuchengOperationResult<int>> ecgSampleRate(String deviceId) async {
+    ecgCalls.add('rate:$deviceId');
+    return const YuchengOperationResult(0, 250);
+  }
+
+  @override
+  Future<YuchengOperationResult<void>> startEcg() async {
+    ecgCalls.add('start');
+    return const YuchengOperationResult(0, null);
+  }
+
+  @override
+  Future<YuchengOperationResult<void>> stopEcg() async {
+    ecgCalls.add('stop');
+    return const YuchengOperationResult(0, null);
+  }
+
+  @override
+  Future<YuchengOperationResult<Map<String, num>>> ecgResult() async {
+    ecgCalls.add('result');
+    return const YuchengOperationResult(0, {'meanHeartRate': 75});
+  }
+}
 
 class _FakeYuchengClient implements YuchengProductClient {
   _FakeYuchengClient({

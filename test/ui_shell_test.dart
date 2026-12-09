@@ -1961,6 +1961,83 @@ void main() {
     );
   }
 
+  testWidgets(
+    'W8 and W9 watches omit the home sleep overview and retain sleep history',
+    (tester) async {
+      final controller = AppController(
+        MemorySessionVault(),
+        _NoopApi(),
+        MemoryHealthStore(),
+        _NoopWearable(),
+      );
+      addTearDown(controller.dispose);
+      const entry = Key('home-sleep-overview-entry');
+
+      Future<void> showDashboard() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildSaydianTheme(),
+            home: Scaffold(body: DashboardPage(controller: controller)),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      for (final watch in const [
+        DeviceInfo(id: 'yucheng:w8', name: 'W8'),
+        DeviceInfo(id: 'yucheng:w8s', name: 'SD-Watch-W8S'),
+        DeviceInfo(id: 'yucheng:ultra', name: 'W8 Ultra-R 7372'),
+        DeviceInfo(id: 'yucheng:w8pro', name: 'Watch', model: 'W8 Pro Max'),
+        DeviceInfo(id: 'veepoo:w9', name: 'SD-Watch-W9'),
+        DeviceInfo(id: 'veepoo:w9s', name: 'SD-Watch-W9S'),
+        DeviceInfo(id: 'veepoo:w9pro', name: 'SD-Watch-W9Pro'),
+      ]) {
+        controller
+          ..connectedDevice = watch
+          ..rememberedDevice = watch
+          ..deviceCapabilityState = DeviceCapabilityState.ready
+          ..capabilities = const DeviceCapabilities(
+            metrics: {HealthMetric.sleep},
+          );
+        await showDashboard();
+        expect(find.byKey(entry), findsNothing, reason: watch.name);
+      }
+
+      final allData = find.text('全部数据');
+      await tester.ensureVisible(allData);
+      await tester.tap(allData);
+      await tester.pumpAndSettle();
+      final sleep = find.descendant(
+        of: find.byType(AllHealthDataPage),
+        matching: find.text('睡眠'),
+      );
+      await tester.tap(sleep);
+      await tester.pumpAndSettle();
+      expect(find.byType(HealthHistoryPage), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      controller
+        ..connectedDevice = null
+        ..deviceCapabilityState = DeviceCapabilityState.disconnected;
+      await showDashboard();
+      expect(find.byKey(entry), findsNothing);
+
+      controller.connectedDevice = const DeviceInfo(
+        id: 'qring:r8',
+        name: 'SD_RING_R8',
+      );
+      await showDashboard();
+      expect(find.byKey(entry), findsOneWidget);
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
   test(
     'sleep browsing remains available without a model or history capability',
     () {

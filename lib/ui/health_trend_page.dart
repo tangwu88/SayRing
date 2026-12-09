@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 
 import '../domain/models.dart';
 import '../domain/health_record_units.dart';
+import '../domain/wellness_release_policy.dart';
 import '../services/app_controller.dart';
 import '../services/health_analysis.dart';
 import '../services/health_view_data_source.dart';
@@ -702,13 +703,54 @@ class _HealthTrendPageState extends State<HealthTrendPage> {
                       builder: (context, _) {
                         // Recheck the live lease and handshake here. The route
                         // may have opened while disconnected or unsupported.
-                        if (!widget.controller.healthReleasePolicy
-                                .allowsManualMeasurement(widget.metric) ||
-                            !(widget.controller.capabilities
-                                    ?.supportsManualMeasurement(
-                                      widget.metric,
-                                    ) ??
-                                false)) {
+                        final controller = widget.controller;
+                        final policy = controller.healthReleasePolicy;
+                        final capabilities = controller.capabilities;
+                        final watchBloodPressureSync =
+                            policy.hasWatchMeasurementScope &&
+                            widget.metric == HealthMetric.bloodPressure &&
+                            capabilities?.manualMetrics?.contains(
+                                  widget.metric,
+                                ) ==
+                                false &&
+                            capabilities?.supportsHistoryMetric(
+                                  widget.metric,
+                                ) ==
+                                true;
+                        if (watchBloodPressureSync) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(uiCopy(context, '在手表上测完血压后，可同步到这里。')),
+                                const SizedBox(height: 8),
+                                OutlinedButton.icon(
+                                  key: const Key('sync-watch-blood-pressure'),
+                                  onPressed: controller.isDeviceHistorySyncing
+                                      ? null
+                                      : () async {
+                                          await controller.syncDeviceData();
+                                          if (mounted) await _load();
+                                        },
+                                  icon: const Icon(Icons.sync_rounded),
+                                  label: Text(uiCopy(context, '同步手表血压')),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+                        if (!policy.allowsManualMeasurement(widget.metric) ||
+                            (policy.hasWatchMeasurementScope &&
+                                WellnessReleasePolicy.watchMeasurementMetrics
+                                    .contains(widget.metric) &&
+                                !widget.controller.canMeasureHealthMetric(
+                                  widget.metric,
+                                )) ||
+                            capabilities?.supportsManualMeasurement(
+                                  widget.metric,
+                                ) !=
+                                true) {
                           return const SizedBox.shrink();
                         }
                         return Column(

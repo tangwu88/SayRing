@@ -12,6 +12,11 @@ import UserNotifications
 import VeepooBleSDK
 #endif
 
+#if canImport(YCProductSDK) && !targetEnvironment(simulator)
+import CoreBluetooth
+import YCProductSDK
+#endif
+
 struct WearableRecordTimezone {
   static func offset(at observedAt: Date, timeZone: TimeZone = .current) -> String {
     let minutes = timeZone.secondsFromGMT(for: observedAt) / 60
@@ -1710,6 +1715,59 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
     result: @escaping FlutterResult
   ) {
     let policyArguments = call.arguments as? [String: Any] ?? [:]
+    if call.method == "configureReadOnlyHealthMetrics" {
+      if SRConfigureReadOnlyHealthLease(policyArguments) {
+        result(nil)
+      } else {
+        result(FlutterError(code: "INVALID_HEALTH_POLICY", message: "健康数据配置无效", details: nil))
+      }
+      return
+    }
+    if call.method == "getYuchengEcgSampleRate" {
+      #if canImport(YCProductSDK) && !targetEnvironment(simulator)
+      if let target = policyArguments["expectedDeviceId"] as? String,
+         let identifier = UUID(uuidString: target),
+         let peripheral = YCProduct.shared.currentPeripheral,
+         peripheral.identifier == identifier, peripheral.state == .connected {
+        YCProduct.querySampleRate(peripheral, dataType: .ecg) { state, response in
+          DispatchQueue.main.async {
+            guard state == .succeed,
+                  YCProduct.shared.currentPeripheral?.identifier == identifier,
+                  peripheral.state == .connected else { result(nil); return }
+            let metadata = response as? [String: Any]
+            let type = metadata?["type"] as? Int
+            guard type == nil || type == Int(YCQuerySampleRateType.ecg.rawValue) else {
+              result(nil)
+              return
+            }
+            let value = metadata?["sampleRate"] ?? metadata?["samplingRate"] ?? response
+            let hz = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
+            guard let hz, hz.isFinite, hz.rounded() == hz else { result(nil); return }
+            // This exact encoding also occurs on W8 devices using the Android SDK.
+            let normalized = type == Int(YCQuerySampleRateType.ecg.rawValue) && hz == 25000 ? 250 : hz
+            result((50...1000).contains(normalized) ? Int(normalized) : nil)
+          }
+        }
+        return
+      }
+      #endif
+      result(nil)
+      return
+    }
+    if call.method == "setW9Measurement" {
+      #if canImport(VeepooBleSDK) && !targetEnvironment(simulator)
+      if let adapter = wearableAdapter as? VeepooWearableAdapter,
+         let metric = policyArguments["metric"] as? String,
+         let routeID = policyArguments["expectedDeviceId"] as? String,
+         let identifier = policyArguments["measurementId"] as? Int, identifier > 0,
+         let start = policyArguments["start"] as? Bool {
+        adapter.setW9Measurement(metric, routeID: routeID, id: identifier, start: start, result: result)
+        return
+      }
+      #endif
+      result(FlutterError(code: "FEATURE_UNAVAILABLE", message: "请连接手表后再测量", details: nil))
+      return
+    }
     guard SRActivitySleepCommandAllowed(call.method, policyArguments) else {
       result(FlutterError(code: "FEATURE_UNAVAILABLE", message: "此功能暂未开放", details: nil))
       return
@@ -1738,6 +1796,21 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
       result(FlutterError(code: "SDK_NOT_CONFIGURED", message: "设备连接服务暂时无法使用", details: nil))
       return
     }
+    #if canImport(VeepooBleSDK) && !targetEnvironment(simulator)
+    let veepoo = adapter as? VeepooWearableAdapter
+    let startingHistoryScope = veepoo?.w9HealthScope
+    let historyResult: FlutterResult = { [weak veepoo] value in
+      if let scope = startingHistoryScope, scope == veepoo?.w9HealthScope {
+        completion(SRW9HealthResult(
+          call.method, value, scope.routeID, scope.model, scope.historyMetrics, scope.manualMetrics
+        ))
+      } else {
+        result(value)
+      }
+    }
+    #else
+    let historyResult = result
+    #endif
     let arguments = call.arguments as? [String: Any]
     switch call.method {
     case "scanDevices":
@@ -1764,9 +1837,9 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
         result: result
       )
     case "getCapabilities":
-      result(adapter.capabilities())
+      historyResult(adapter.capabilities())
     case "syncHealthData":
-      adapter.syncHealthData(cursor: arguments?["cursor"] as? String, result: result)
+      adapter.syncHealthData(cursor: arguments?["cursor"] as? String, result: historyResult)
     case "startMeasurement":
       adapter.startMeasurement(arguments?["metric"] as? String ?? "", result: result)
     case "stopMeasurement":
@@ -1967,6 +2040,21 @@ private final class UnconfiguredWearableAdapter: WearableAdapter {
   ) { missing(result) }
 }
 
+private struct W9HealthScope: Equatable {
+  let routeID: String
+  let model: String
+  let connectionAttempt: UInt
+  let historyMetrics: [String]
+  let manualMetrics: [String]
+  let usesGlanceForBloodPressure: Bool
+}
+
+private struct W9Measurement: Equatable {
+  let scope: W9HealthScope
+  let metric: String
+  let id: Int
+}
+
 #if canImport(VeepooBleSDK) && !targetEnvironment(simulator)
 private final class VeepooWearableAdapter: WearableAdapter {
   private struct DeferredDeviceOperation {
@@ -2016,8 +2104,12 @@ private final class VeepooWearableAdapter: WearableAdapter {
   private var explicitDisconnectResult: FlutterResult?
   private var explicitDisconnectTimeout: DispatchWorkItem?
   private var deviceSessionReady = false
-  private var activeMeasurementMetric: String?
-  private var measurementGeneration: UInt = 0
+  private var activeW9Measurement: W9Measurement?
+  private var activeMeasurementMetric: String? {
+    didSet {
+      if activeMeasurementMetric == nil { activeW9Measurement = nil }
+    }
+  }
   private var ecgLiveSignalCount = 0
   private var watchFaceTransferGate = WearableWatchFaceTransferGate()
   private var phoneCallState: [String: Any] = [
@@ -2093,7 +2185,6 @@ private final class VeepooWearableAdapter: WearableAdapter {
               message: "戒指连接已断开，数据同步已取消"
             )
             self.activeMeasurementMetric = nil
-            self.measurementGeneration &+= 1
             self.ecgLiveSignalCount = 0
             self.watchFaceTransferGate.reset()
             self.connected = nil
@@ -2109,7 +2200,6 @@ private final class VeepooWearableAdapter: WearableAdapter {
             message: "戒指连接已断开，数据同步已取消"
           )
           self.activeMeasurementMetric = nil
-          self.measurementGeneration &+= 1
           self.ecgLiveSignalCount = 0
           self.watchFaceTransferGate.reset()
           self.connected = nil
@@ -2222,7 +2312,6 @@ private final class VeepooWearableAdapter: WearableAdapter {
       message: "连接设备已变化，数据同步已取消"
     )
     activeMeasurementMetric = nil
-    measurementGeneration &+= 1
     ecgLiveSignalCount = 0
     watchFaceTransferGate.reset()
     connectionAttempt &+= 1
@@ -2310,7 +2399,6 @@ private final class VeepooWearableAdapter: WearableAdapter {
       message: "戒指连接已断开，数据同步已取消"
     )
     activeMeasurementMetric = nil
-    measurementGeneration &+= 1
     ecgLiveSignalCount = 0
     watchFaceTransferGate.reset()
     manager.veepooSDKDisconnectDevice()
@@ -2333,7 +2421,6 @@ private final class VeepooWearableAdapter: WearableAdapter {
       message: "戒指连接已断开，数据同步已取消"
     )
     activeMeasurementMetric = nil
-    measurementGeneration &+= 1
     ecgLiveSignalCount = 0
     watchFaceTransferGate.reset()
     connected = nil
@@ -2612,10 +2699,42 @@ private final class VeepooWearableAdapter: WearableAdapter {
   }
 
   private func registerDeviceDataCallbacks() {
+    let attempt = connectionAttempt
     manager.peripheralManage.deviceTestOffStoreECGDidFinishBlock = { [weak self] in
-      guard let self, self.connected != nil else { return }
-      self.emit("healthDataReady", ["metric": "ecg", "origin": "watch_history"])
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.connectionAttempt == attempt,
+              let scope = self.w9HealthScope, scope.historyMetrics.contains("ecg") else { return }
+        self.events?.emit(type: "healthDataReady", payload: [
+          "deviceId": scope.routeID, "metric": "ecg", "origin": "watch_history",
+        ], historyScope: scope)
+      }
     }
+  }
+
+  private var supportsWatchBloodPressureHistory: Bool {
+    manager.peripheralManage.supportManualTestType.contains(.bloodPressure)
+  }
+
+  var w9HealthScope: W9HealthScope? {
+    guard deviceSessionReady, !explicitDisconnectGate.isInFlight,
+          let routeID = connectedRouteID, let current = manager.peripheralModel,
+          Self.routeIdentifier(current) == routeID,
+          Self.isW9(current.deviceName) else { return nil }
+    let usesGlance = current.healthGlanceType > 1 && current.bloodPressureType > 0
+    var manual: [String] = []
+    if current.isSupportBPTest || usesGlance { manual.append("blood_pressure") }
+    if current.ecgType > 0 { manual.append("ecg") }
+    var history = manual
+    if current.bloodPressureType > 0 || supportsWatchBloodPressureHistory,
+       !history.contains("blood_pressure") {
+      history.append("blood_pressure")
+    }
+    return W9HealthScope(
+      routeID: routeID, model: Self.displayName(current.deviceName),
+      connectionAttempt: connectionAttempt,
+      historyMetrics: history, manualMetrics: manual,
+      usesGlanceForBloodPressure: usesGlance
+    )
   }
 
   func capabilities() -> [String: Any] {
@@ -2633,7 +2752,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
     }
     var metrics = ["steps", "distance", "calories", "sleep"]
     if model.heartRateType > 0 { metrics.append("heart_rate") }
-    if model.bloodPressureType > 0 { metrics.append("blood_pressure") }
+    if model.bloodPressureType > 0 || model.isSupportBPTest { metrics.append("blood_pressure") }
     if model.bloodOxygenType > 0 || model.oxygenType > 0 { metrics.append("blood_oxygen") }
     if model.temperatureType > 0 { metrics.append("body_temperature") }
     if model.bloodGlucoseType > 0 { metrics.append("blood_glucose") }
@@ -2731,9 +2850,10 @@ private final class VeepooWearableAdapter: WearableAdapter {
       "progress": 0.0,
       "cursor": cursor as Any,
     ])
+    var finishedBaseRead = false
     manager.peripheralManage.veepooSdkStartReadDeviceAllData { [weak self] state, totalDays, currentDay, progress in
       DispatchQueue.main.async { [weak self] in
-        guard let self,
+        guard let self, !finishedBaseRead,
           self.healthSyncGate.accepts(request, currentRouteID: self.connectedRouteID)
         else { return }
         let total = max(totalDays, 1)
@@ -2744,14 +2864,16 @@ private final class VeepooWearableAdapter: WearableAdapter {
           "cursor": cursor as Any,
         ])
         if state == .complete {
+          finishedBaseRead = true
           let records = self.recordsFromDatabase()
-          self.emit("syncProgress", [
-            "deviceId": routeID,
-            "progress": 1.0,
-            "cursor": cursor as Any,
-          ])
-          self.completeHealthSync(request: request, payload: records)
+          if let scope = self.w9HealthScope, scope.historyMetrics.contains("blood_pressure"),
+             self.supportsWatchBloodPressureHistory {
+            self.readWatchBloodPressure(scope: scope, request: request, baseRecords: records)
+          } else {
+            self.completeHealthSync(request: request, payload: records)
+          }
         } else if state == .invalid {
+          finishedBaseRead = true
           self.completeHealthSync(
             request: request,
             payload: FlutterError(
@@ -2763,6 +2885,51 @@ private final class VeepooWearableAdapter: WearableAdapter {
         }
       }
     }
+  }
+
+  private func readWatchBloodPressure(
+    scope: W9HealthScope,
+    request: WearableHealthSyncRequest,
+    baseRecords: [[String: Any]]
+  ) {
+    guard let watch = connected else { return }
+    let days = min(max(Int(watch.saveDays), 1), 7)
+    let since = Date().addingTimeInterval(-Double(days) * 86_400)
+    let timestamp = UInt32(clamping: Int(since.timeIntervalSince1970))
+    let timeout = DispatchWorkItem { [weak self] in
+      self?.completeHealthSync(request: request, payload: baseRecords)
+    }
+    healthSyncTimeout?.cancel()
+    healthSyncTimeout = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: timeout)
+
+    manager.peripheralManage.readManualTestData(withTimestamp: timestamp, dataType: .bloodPressure) { [weak self] data in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.healthSyncGate.accepts(request, currentRouteID: self.connectedRouteID),
+              self.w9HealthScope == scope else { return }
+        let pressure = (data?.bloodPressureArr ?? []).compactMap { sample -> [String: Any]? in
+          guard sample.timestamp > timestamp, sample.h_bp > sample.l_bp, sample.l_bp > 0 else { return nil }
+          var values: [String: NSNumber] = ["systolic": NSNumber(value: sample.h_bp),
+                                            "diastolic": NSNumber(value: sample.l_bp)]
+          if sample.heart > 0 { values["pulse"] = NSNumber(value: sample.heart) }
+          return self.record(type: "blood_pressure", values: values, unit: "mmHg",
+                             at: Date(timeIntervalSince1970: Double(sample.timestamp)))
+        }
+        let manualKeys = Set(pressure.compactMap(Self.pressureHistoryKey))
+        let retained = baseRecords.filter { record in
+          guard let key = Self.pressureHistoryKey(record) else { return true }
+          return !manualKeys.contains(key)
+        }
+        self.completeHealthSync(request: request, payload: retained + pressure)
+      }
+    }
+  }
+
+  private static func pressureHistoryKey(_ record: [String: Any]) -> String? {
+    guard record["type"] as? String == "blood_pressure", let time = record["measuredAt"] as? String,
+          let values = record["values"] as? [String: NSNumber], let high = values["systolic"],
+          let low = values["diastolic"] else { return nil }
+    return "\(time.prefix(16)):\(high.intValue):\(low.intValue)"
   }
 
   private func completeHealthSync(
@@ -2789,6 +2956,9 @@ private final class VeepooWearableAdapter: WearableAdapter {
       ))
       return
     }
+    if payload is [[String: Any]] {
+      emit("syncProgress", ["deviceId": request.routeID, "progress": 1.0])
+    }
     callback?(payload)
   }
 
@@ -2811,7 +2981,31 @@ private final class VeepooWearableAdapter: WearableAdapter {
     }
   }
 
+  func setW9Measurement(
+    _ metric: String, routeID: String, id: Int, start: Bool, result: @escaping FlutterResult
+  ) {
+    guard let scope = w9HealthScope, scope.routeID == routeID,
+          scope.manualMetrics.contains(metric) else {
+      result(start ? FlutterError(code: "FEATURE_UNAVAILABLE", message: "请连接手表后再测量", details: nil) : nil)
+      return
+    }
+    let request = W9Measurement(scope: scope, metric: metric, id: id)
+    if start {
+      startMeasurement(metric, w9Request: request, result: result)
+    } else if activeW9Measurement == request {
+      stopMeasurement(metric, result: result)
+    } else {
+      result(nil)
+    }
+  }
+
   func startMeasurement(_ metric: String, result: @escaping FlutterResult) {
+    startMeasurement(metric, w9Request: nil, result: result)
+  }
+
+  private func startMeasurement(
+    _ metric: String, w9Request: W9Measurement?, result: @escaping FlutterResult
+  ) {
     guard connected != nil else {
       result(FlutterError(code: "NOT_CONNECTED", message: "请先连接Say Ring设备", details: nil))
       return
@@ -2826,6 +3020,12 @@ private final class VeepooWearableAdapter: WearableAdapter {
     }
     guard !healthSyncGate.isInFlight, !watchFaceTransferGate.isInFlight else {
       result(FlutterError(code: "DEVICE_BUSY", message: "戒指正在处理其他操作，请稍后重试", details: nil))
+      return
+    }
+    // Scoped commands must never wait in the battery queue and start after
+    // their dialog was cancelled or the owner changed without receiving an ACK.
+    if w9Request != nil, batteryRefreshGate.isInFlight || deferredUntilBatteryIdle != nil {
+      result(FlutterError(code: "DEVICE_BUSY", message: "手表正忙，请稍后再测量", details: nil))
       return
     }
     if deferDeviceOperationUntilBatteryIdle(
@@ -2845,9 +3045,12 @@ private final class VeepooWearableAdapter: WearableAdapter {
       result(FlutterError(code: "DEVICE_BUSY", message: "另一项戒指测量尚未结束", details: nil))
       return
     }
+    if ["blood_pressure", "ecg"].contains(metric), w9Request == nil {
+      result(FlutterError(code: "MEASUREMENT_NOT_AVAILABLE", message: nil, details: nil))
+      return
+    }
     activeMeasurementMetric = metric
-    measurementGeneration &+= 1
-    let currentMeasurementGeneration = measurementGeneration
+    activeW9Measurement = w9Request
     if metric == "ecg" { ecgLiveSignalCount = 0 }
     emit("state", ["value": "measuring", "metric": metric])
     switch metric {
@@ -2864,13 +3067,26 @@ private final class VeepooWearableAdapter: WearableAdapter {
         }
       }
     case "blood_pressure":
-      manager.peripheralManage.veepooSDKTestBloodStart(true, testMode: 0) { [weak self] state, progress, high, low in
-        if state.rawValue == 4,
-           progress >= 100,
-           (60...300).contains(high),
-           (20...200).contains(low),
-           high > low {
-          self?.emitRecord(type: metric, values: ["systolic": NSNumber(value: high), "diastolic": NSNumber(value: low)], unit: "mmHg")
+      if let request = w9Request {
+        if request.scope.usesGlanceForBloodPressure {
+          manager.peripheralManage.veepooSDK_healthGlanceTestStart(true) { [weak self] progress in
+            DispatchQueue.main.async { [weak self] in
+              guard let self, self.ownsW9Measurement(request) else { return }
+              self.emitW9Measurement("measurementProgress", [
+                "metric": request.metric, "progress": max(0, min(progress, 100)),
+              ], request: request)
+            }
+          } andResult: { [weak self] state, result in
+            DispatchQueue.main.async { [weak self] in
+              self?.handleW9GlanceBloodPressure(state, model: result, request: request)
+            }
+          }
+        } else {
+          manager.peripheralManage.veepooSDKTestBloodStart(true, testMode: 0) { [weak self] state, progress, high, low in
+            DispatchQueue.main.async { [weak self] in
+              self?.handleW9BloodPressure(state, progress: progress, high: high, low: low, request: request)
+            }
+          }
         }
       }
     case "body_temperature":
@@ -2890,14 +3106,12 @@ private final class VeepooWearableAdapter: WearableAdapter {
         }
       }
     case "ecg":
-      manager.peripheralManage.veepooSDKTestECGStart(true) { [weak self] state, progress, model in
-        guard let self else { return }
-        self.handleEcgMeasurement(
-          stateRawValue: state.rawValue,
-          progress: progress,
-          model: model,
-          generation: currentMeasurementGeneration
-        )
+      if let request = w9Request {
+        manager.peripheralManage.veepooSDKTestECGStart(true) { [weak self] state, progress, model in
+          DispatchQueue.main.async { [weak self] in
+            self?.handleEcgMeasurement(state, progress: progress, model: model, request: request)
+          }
+        }
       }
     case "body_composition":
       manager.peripheralManage.veepooSDKTestBodyCompositionStart(true, progress: { _, _ in }) { [weak self] _, model in
@@ -2920,115 +3134,183 @@ private final class VeepooWearableAdapter: WearableAdapter {
     result(nil)
   }
 
-  private func handleEcgMeasurement(
-    stateRawValue: Int,
-    progress: UInt,
-    model: VPECGTestDataModel?,
-    generation: UInt
-  ) {
-    guard activeMeasurementMetric == "ecg",
-      measurementGeneration == generation
-    else { return }
+  private func ownsW9Measurement(_ request: W9Measurement) -> Bool {
+    activeW9Measurement == request && w9HealthScope == request.scope
+  }
 
-    let state = WearableEcgMeasurementState(rawValue: stateRawValue)
-    var progressPayload: [String: Any] = [
-      "metric": "ecg",
-      "progress": min(Int(progress), 100),
-      "wear": state == .notLead ? 1 : 0,
-      "deviceState": state == .notLead ? "UNPASS_WEAR" : "FREE",
-    ]
-    if let model {
-      let values = ecgValues(model)
-      if let frequency = values["sampleFrequency"] {
-        progressPayload["frequency"] = frequency
-      }
-      var liveWaveform = Self.convertedEcgWaveform(
-        model,
-        from: ecgLiveSignalCount
-      )
-      if liveWaveform.sourceCount < ecgLiveSignalCount {
-        liveWaveform = Self.convertedEcgWaveform(model, from: 0)
-      }
-      ecgLiveSignalCount = liveWaveform.sourceCount
-      if !liveWaveform.samples.isEmpty {
-        progressPayload["samples"] = liveWaveform.samples
-      }
+  private func emitW9Measurement(
+    _ type: String, _ fields: [String: Any], request: W9Measurement
+  ) {
+    var payload = fields
+    payload["deviceId"] = request.scope.routeID
+    if let event = SRW9MeasurementEvent(
+      type, payload, request.scope.routeID, request.scope.model, request.scope.manualMetrics, request.id
+    ) {
+      events?.publish(type: type, payload: event)
     }
-    emit("measurementProgress", progressPayload)
+  }
+
+  private func finishW9Measurement(
+    _ request: W9Measurement,
+    values: [String: NSNumber]? = nil,
+    unit: String = "",
+    waveform: WearableEcgWaveformConversion? = nil,
+    stopDevice: Bool = false,
+    errorCode: String = "MEASUREMENT_FAILED",
+    errorMessage: String = "本次测量未完成，请重试"
+  ) {
+    if let values {
+      let payload = record(
+        type: request.metric, values: values, unit: unit, at: Date(),
+        samples: waveform?.samples ?? [], rawVersion: waveform?.rawVersion ?? 1,
+        origin: "app_measurement"
+      )
+      emitW9Measurement("healthRecord", payload, request: request)
+    } else {
+      emitW9Measurement("error", [
+        "code": errorCode, "message": errorMessage, "metric": request.metric,
+      ], request: request)
+    }
+    if stopDevice {
+      stopMeasurement(request.metric) { _ in }
+    } else {
+      // Busy can mean a measurement started on the watch. Never stop it.
+      activeMeasurementMetric = nil
+      ecgLiveSignalCount = 0
+      finishBatteryBlockingOperation()
+    }
+  }
+
+  private func handleW9GlanceBloodPressure(
+    _ state: VPDeviceHealthGlanceState, model: VPHealthGlanceTestModel?, request: W9Measurement
+  ) {
+    guard ownsW9Measurement(request) else { return }
+    switch state {
+    case .complete:
+      if let model {
+        let supported = VPHealthGlanceType(rawValue: model.functionSupport)
+        let pulse = supported.contains(.heartValue) ? Int(model.heartRate) : nil
+        if supported.contains(.cuffBp) {
+          finishW9BloodPressure(
+            request, high: Int(model.cuffBloodPressureHigh),
+            low: Int(model.cuffBloodPressureLow), pulse: pulse
+          )
+          return
+        }
+        if supported.contains(.ppgBp) {
+          finishW9BloodPressure(
+            request, high: Int(model.ppgBloodPressureHigh),
+            low: Int(model.ppgBloodPressureLow), pulse: pulse
+          )
+          return
+        }
+      }
+      finishW9Measurement(request, errorMessage: "血压测量未返回有效结果，请重试")
+    case .deviceBusy:
+      finishW9Measurement(request, errorCode: "MEASUREMENT_DEVICE_BUSY", errorMessage: "手表正忙，请稍后再测量")
+    case .lowPower:
+      finishW9Measurement(request, errorMessage: "手表电量不足，请充电后再测量")
+    case .noFunction:
+      finishW9Measurement(request, errorMessage: "当前手表暂不支持从 App 开始血压测量")
+    case .over, .failure, .notWear, .notLead:
+      finishW9Measurement(request, errorMessage: "本次血压测量未完成，请戴好手表后重试")
+    @unknown default:
+      finishW9Measurement(request, stopDevice: true, errorMessage: "血压测量状态异常，请重试")
+    }
+  }
+
+  private func finishW9BloodPressure(_ request: W9Measurement, high: Int, low: Int, pulse: Int?) {
+    guard (60...300).contains(high), (20...200).contains(low), high > low else {
+      finishW9Measurement(request, errorMessage: "血压测量未返回有效结果，请重试")
+      return
+    }
+    var values = ["systolic": NSNumber(value: high), "diastolic": NSNumber(value: low)]
+    if let pulse, (20...300).contains(pulse) { values["pulse"] = NSNumber(value: pulse) }
+    finishW9Measurement(request, values: values, unit: "mmHg")
+  }
+
+  private func handleW9BloodPressure(
+    _ state: VPTestBloodState, progress: UInt, high: UInt, low: UInt, request: W9Measurement
+  ) {
+    guard ownsW9Measurement(request) else { return }
+    switch state {
+    case .testing:
+      emitW9Measurement("measurementProgress", [
+        "metric": request.metric, "progress": Int(min(progress, 100)),
+      ], request: request)
+    case .complete:
+      finishW9BloodPressure(request, high: Int(clamping: high), low: Int(clamping: low), pulse: nil)
+    case .deviceBusy:
+      finishW9Measurement(request, errorCode: "MEASUREMENT_DEVICE_BUSY", errorMessage: "手表正忙，请稍后再测量")
+    case .testFail, .testInterrupt:
+      finishW9Measurement(request, errorMessage: "本次血压测量未完成，请戴好手表后重试")
+    case .noFunction:
+      finishW9Measurement(request, errorMessage: "当前手表暂不支持从 App 开始血压测量")
+    @unknown default:
+      finishW9Measurement(request, stopDevice: true, errorMessage: "血压测量状态异常，请重试")
+    }
+  }
+
+  private func handleEcgMeasurement(
+    _ sdkState: VPTestECGState, progress: UInt, model: VPECGTestDataModel?, request: W9Measurement
+  ) {
+    guard ownsW9Measurement(request) else { return }
+    let state = WearableEcgMeasurementState(rawValue: sdkState.rawValue)
 
     switch state {
     case .start, .testing, .notLead:
-      return
+      let needsContact = state == .notLead
+      var progressPayload: [String: Any] = [
+        "metric": request.metric,
+        "progress": Int(min(progress, 100)),
+        "wear": needsContact ? 1 : 0,
+        "deviceState": needsContact ? "UNPASS_WEAR" : "FREE",
+      ]
+      if let model {
+        if let frequency = ecgValues(model)["sampleFrequency"] {
+          progressPayload["frequency"] = frequency
+        }
+        var liveWaveform = Self.convertedEcgWaveform(model, from: ecgLiveSignalCount)
+        if liveWaveform.sourceCount < ecgLiveSignalCount {
+          liveWaveform = Self.convertedEcgWaveform(model)
+        }
+        ecgLiveSignalCount = liveWaveform.sourceCount
+        if !liveWaveform.samples.isEmpty {
+          progressPayload["samples"] = liveWaveform.samples
+        }
+      }
+      emitW9Measurement("measurementProgress", progressPayload, request: request)
     case .complete, .over:
-      guard let model else {
-        finishEcgMeasurementWithError(
-          generation: generation,
-          message: "心电测量未返回有效结果，请重试"
-        )
+      guard let model, state == .complete || progress >= 100 else {
+        finishW9Measurement(request, stopDevice: true, errorMessage: "心电测量未返回有效结果，请重试")
         return
       }
-      let values = ecgValues(model)
-      let waveform = Self.convertedEcgWaveform(model, from: 0)
+      let values = ecgValues(model).filter { key, value in
+        // Keep valid device summaries if an optional signal field is a sentinel.
+        switch key {
+        case "meanHeartRate": (30...210).contains(value.doubleValue)
+        case "averageHRV": (1...250).contains(value.doubleValue)
+        default: value.doubleValue.isFinite
+        }
+      }
+      let waveform = Self.convertedEcgWaveform(model)
       let hasPrimaryResult = values["meanHeartRate"] != nil || values["averageHRV"] != nil
       guard hasPrimaryResult, !waveform.samples.isEmpty else {
-        finishEcgMeasurementWithError(
-          generation: generation,
-          message: "心电信号不完整，请正确佩戴并持续接触电极后重试"
+        finishW9Measurement(
+          request, stopDevice: true, errorMessage: "心电信号不完整，请正确佩戴并持续接触电极后重试"
         )
         return
       }
-      finishEcgMeasurement(generation: generation)
-      emitRecord(
-        type: "ecg",
-        values: values,
-        unit: "",
-        samples: waveform.samples,
-        rawVersion: waveform.rawVersion
-      )
+      finishW9Measurement(request, values: values, waveform: waveform, stopDevice: true)
     case .deviceBusy:
-      finishEcgMeasurementWithError(
-        generation: generation,
-        code: "MEASUREMENT_DEVICE_BUSY",
-        message: "戒指正在处理其他任务，请稍后重试"
-      )
-    case .failure:
-      finishEcgMeasurementWithError(
-        generation: generation,
-        message: "本次心电测量未完成，请正确佩戴后重试"
-      )
+      finishW9Measurement(request, errorCode: "MEASUREMENT_DEVICE_BUSY", errorMessage: "手表正忙，请稍后再测量")
     case .noFunction:
-      finishEcgMeasurementWithError(
-        generation: generation,
-        message: "当前戒指不支持 App 心电测量"
-      )
-    case nil:
-      finishEcgMeasurementWithError(
-        generation: generation,
-        message: "心电测量状态异常，请重试"
+      finishW9Measurement(request, errorMessage: "当前手表暂不支持从 App 开始心电测量")
+    case .failure, nil:
+      finishW9Measurement(
+        request, stopDevice: true, errorMessage: "本次心电测量未完成，请正确佩戴后重试"
       )
     }
-  }
-
-  private func finishEcgMeasurement(generation: UInt) {
-    guard activeMeasurementMetric == "ecg",
-      measurementGeneration == generation
-    else { return }
-    activeMeasurementMetric = nil
-    measurementGeneration &+= 1
-    ecgLiveSignalCount = 0
-    finishBatteryBlockingOperation()
-  }
-
-  private func finishEcgMeasurementWithError(
-    generation: UInt,
-    code: String = "ECG_MEASUREMENT_FAILED",
-    message: String
-  ) {
-    guard activeMeasurementMetric == "ecg",
-      measurementGeneration == generation
-    else { return }
-    finishEcgMeasurement(generation: generation)
-    emit("error", ["code": code, "message": message])
   }
 
   func stopMeasurement(_ metric: String, result: @escaping FlutterResult) {
@@ -3055,8 +3337,8 @@ private final class VeepooWearableAdapter: WearableAdapter {
       result(nil)
       return
     }
+    let usesGlanceForBloodPressure = activeW9Measurement?.scope.usesGlanceForBloodPressure == true
     activeMeasurementMetric = nil
-    measurementGeneration &+= 1
     if metric == "ecg" { ecgLiveSignalCount = 0 }
     switch metric {
     case "heart_rate":
@@ -3064,7 +3346,11 @@ private final class VeepooWearableAdapter: WearableAdapter {
     case "blood_oxygen":
       manager.peripheralManage.veepooSDKTestOxygenStart(false, testResult: nil)
     case "blood_pressure":
-      manager.peripheralManage.veepooSDKTestBloodStart(false, testMode: 0, testResult: nil)
+      if usesGlanceForBloodPressure {
+        manager.peripheralManage.veepooSDK_healthGlanceTestStart(false, andProgress: nil, andResult: nil)
+      } else {
+        manager.peripheralManage.veepooSDKTestBloodStart(false, testMode: 0, testResult: nil)
+      }
     case "body_temperature":
       manager.peripheralManage.veepooSDK_temperatureTestStart(false) { _, _, _, _, _ in }
     case "blood_glucose":
@@ -3457,6 +3743,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
     guard let model = connected else { return [] }
     let tableID = model.deviceAddress
     let days = max(Int(model.saveDays), 1)
+    let w9Metrics = w9HealthScope?.historyMetrics ?? []
     let usesPreciseSleep = manager.peripheralModel.map {
       Self.routeIdentifier($0) == connectedRouteID &&
         VeepooSleepHistory.usesPreciseStorage(sleepType: $0.sleepType)
@@ -3504,10 +3791,13 @@ private final class VeepooWearableAdapter: WearableAdapter {
         if dayCalories > 0 { records.append(record(type: "calories", values: ["value": NSNumber(value: dayCalories)], unit: "kcal", at: dayAtNoon)) }
       }
 
-      if let bloodData = VPDataBaseOperation.veepooSDKGetBloodData(withDate: dateString, andTableID: tableID) as? [[String: Any]] {
+      if w9Metrics.contains("blood_pressure"),
+         let bloodData = VPDataBaseOperation.veepooSDKGetBloodData(withDate: dateString, andTableID: tableID) as? [[String: Any]] {
         for item in bloodData {
-          guard let high = Self.number(item["systolic"]), let low = Self.number(item["diastolic"]), high.doubleValue > 0, low.doubleValue > 0 else { continue }
-          let at = Self.parseDate("\(dateString) \(item["Time"] as? String ?? "12:00")") ?? date
+          guard let high = Self.number(item["systolic"]), let low = Self.number(item["diastolic"]),
+                high.doubleValue > low.doubleValue, low.doubleValue > 0,
+                let time = (item["Time"] ?? item["time"]) as? String,
+                let at = Self.parseDate("\(dateString) \(time)") else { continue }
           records.append(record(type: "blood_pressure", values: ["systolic": high, "diastolic": low], unit: "mmHg", at: at))
         }
       }
@@ -3584,14 +3874,15 @@ private final class VeepooWearableAdapter: WearableAdapter {
         }
       }
 
-      if model.ecgType > 0,
+      if w9Metrics.contains("ecg"),
          let ecgData = VPDataBaseOperation.veepooSDKGetDeviceOffStoreECG(withDate: dateString, andTableID: tableID) {
         for item in ecgData {
+          guard item.state != "0", item.type != "4" else { continue }
           let values = ecgValues(item)
           guard !values.isEmpty else { continue }
           let itemDate = item.date ?? dateString
-          let itemTime = item.testTime ?? "12:00"
-          let at = Self.parseDate("\(itemDate) \(itemTime)") ?? date
+          guard let itemTime = item.testTime,
+                let at = Self.parseDate(itemTime) ?? Self.parseDate("\(itemDate) \(itemTime)") else { continue }
           let waveform = Self.convertedEcgWaveform(item)
           records.append(record(
             type: "ecg",
@@ -3795,7 +4086,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
 
   private static func isW9(_ rawName: String?) -> Bool {
     let name = displayName(rawName)
-    return name.range(of: #"^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?W9(?:[ _-]*S)?(?:[ _-]+[0-9A-F]{4})?$"#,
+    return name.range(of: #"^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?W9(?:[ _-]*(?:S|PRO))?(?:[ _-]+[0-9A-F]{4})?$"#,
                       options: [.regularExpression, .caseInsensitive]) != nil
   }
 
@@ -3816,12 +4107,14 @@ private final class VeepooWearableAdapter: WearableAdapter {
       options: .regularExpression
     )
     if normalized == "W9S" || normalized == "SDWATCHW9S" { return "SD-Watch-W9S" }
+    if normalized == "W9PRO" || normalized == "SDWATCHW9PRO" { return "SD-Watch-W9Pro" }
     if normalized == "W9" || normalized == "SDWATCHW9" { return "SD-Watch-W9" }
     return cleaned.isEmpty ? "未知设备" : cleaned
   }
 
   private func emit(_ type: String, _ payload: [String: Any]) {
-    events?.emit(type: type, payload: payload)
+    let scope = type == "capabilitiesUpdated" ? w9HealthScope : nil
+    events?.emit(type: type, payload: payload, historyScope: scope)
   }
 
   private static func autoMeasureName(_ type: VPAutoMonitTestType) -> String? {
@@ -5708,10 +6001,29 @@ private final class WearableStreamHandler: NSObject, FlutterStreamHandler {
     return nil
   }
 
-  func emit(type: String, payload: [String: Any]) {
-    guard let permitted = SRActivitySleepEvent(type, payload) else { return }
+  func emit(type: String, payload: [String: Any], historyScope: W9HealthScope? = nil) {
+    let permitted: [AnyHashable: Any]?
+    if let historyScope, type == "capabilitiesUpdated",
+       var capabilities = SRW9HealthResult(
+         "getCapabilities", payload, historyScope.routeID, historyScope.model,
+         historyScope.historyMetrics, historyScope.manualMetrics
+       ) as? [String: Any] {
+      capabilities["deviceId"] = historyScope.routeID
+      permitted = capabilities
+    } else if let historyScope, type == "healthDataReady", historyScope.historyMetrics.contains("ecg"),
+              payload["metric"] as? String == "ecg", payload["origin"] as? String == "watch_history",
+              payload["deviceId"] as? String == historyScope.routeID {
+      permitted = payload
+    } else {
+      permitted = SRActivitySleepEvent(type, payload)
+    }
+    guard let permitted else { return }
+    publish(type: type, payload: permitted)
+  }
+
+  func publish(type: String, payload: [AnyHashable: Any]) {
     DispatchQueue.main.async { [weak self] in
-      self?.eventSink?(["type": type, "payload": permitted])
+      self?.eventSink?(["type": type, "payload": payload])
     }
   }
 }

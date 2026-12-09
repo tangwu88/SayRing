@@ -60,6 +60,76 @@ void main() {
   sqfliteFfiInit();
 
   test(
+    'W9 Pro preserves scoped history and manual records without clinical fields',
+    () {
+      const watchId = 'veepoo:exact-watch';
+      final watch = policy.forDevice(watchId, name: 'SD-Watch-W9Pro');
+      final ecg = record('ecg', HealthMetric.ecg).copyWith(
+        deviceId: watchId,
+        sourceVendor: 'veepoo',
+        sourceDeviceCategory: 'watch',
+        origin: MeasurementOrigin.watchHistory,
+        values: const {
+          'meanHeartRate': 72,
+          'sampleFrequency': 250,
+          'diseaseRisk': 99,
+        },
+        samples: const [0.05, 0.11, -0.08],
+      );
+      final pressure = record('bp', HealthMetric.bloodPressure).copyWith(
+        deviceId: watchId,
+        sourceVendor: 'veepoo',
+        sourceDeviceCategory: 'watch',
+        origin: MeasurementOrigin.watchHistory,
+        values: const {'systolic': 120, 'diastolic': 82},
+      );
+      final allowed = watch.projectRecord(ecg)!;
+      expect(allowed.samples, ecg.samples);
+      expect(allowed.values, {'meanHeartRate': 72, 'sampleFrequency': 250});
+      expect(watch.projectRecord(pressure)?.values, pressure.values);
+      expect(
+        watch.projectRecord(ecg.copyWith(deviceId: 'veepoo:other')),
+        isNull,
+      );
+      expect(
+        watch
+            .projectRecord(
+              ecg.copyWith(origin: MeasurementOrigin.appMeasurement),
+            )
+            ?.samples,
+        ecg.samples,
+      );
+      expect(
+        watch.projectRecord(ecg.copyWith(sourceDeviceCategory: 'ring')),
+        isNull,
+      );
+      expect(watch.allowsManualMeasurement(HealthMetric.ecg), isTrue);
+      expect(watch.allowsManualMeasurement(HealthMetric.bloodPressure), isTrue);
+      expect(watch.allowsManualMeasurement(HealthMetric.bloodGlucose), isFalse);
+      expect(
+        policy
+            .forDevice(watchId, name: 'W9S')
+            .allowsManualMeasurement(HealthMetric.ecg),
+        isTrue,
+      );
+      expect(
+        policy
+            .forDevice(watchId, name: 'SD-Watch-W9S')
+            .projectRecord(ecg)
+            ?.samples,
+        ecg.samples,
+      );
+      expect(
+        policy
+            .forDevice('qring:exact-watch', name: 'W9 Pro')
+            .allowsMetric(HealthMetric.bloodPressure),
+        isFalse,
+      );
+      expect(policy.projectRecord(ecg), isNull);
+    },
+  );
+
+  test(
     'enabled policy rejects all physiological metrics and unknown wire types',
     () {
       for (final metric in HealthMetric.values) {

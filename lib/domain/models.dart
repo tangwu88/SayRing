@@ -472,6 +472,9 @@ class DeviceInfo {
     if (normalized == 'SDWATCHW9S' || normalized == 'W9S') {
       return 'SD-Watch-W9S';
     }
+    if (normalized == 'SDWATCHW9PRO' || normalized == 'W9PRO') {
+      return 'SD-Watch-W9Pro';
+    }
     if (normalized == 'SDWATCHW9' || normalized == 'W9') return 'SD-Watch-W9';
     return cleaned.isEmpty ? 'Say Ring device' : cleaned;
   }
@@ -589,7 +592,7 @@ enum WearableSdkSource {
   // The advertised model selects an SDK candidate; capabilities come from its handshake.
   static final _watchModel = RegExp(
     r'^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?'
-    r'((?:YC[ _-]+)?W8(?:[ _-]*(?:S|PLUS|PRO(?:[ _-]*MAX)?|ULTRA(?:[ _-]*R)?))?|W9(?:[ _-]*S)?)'
+    r'((?:YC[ _-]+)?W8(?:[ _-]*(?:S|PLUS|PRO(?:[ _-]*MAX)?|ULTRA(?:[ _-]*R)?))?|W9(?:[ _-]*(?:S|PRO))?)'
     r'(?:[ _-]+[0-9A-F]{4})?$',
     caseSensitive: false,
   );
@@ -599,6 +602,14 @@ enum WearableSdkSource {
     if (match == null) return null;
     return match.group(1)!.toUpperCase().contains('W8') ? yucheng : veepoo;
   }
+
+  static bool isW9ProName(String name) =>
+      _watchModel
+          .firstMatch(name.trim())
+          ?.group(1)
+          ?.replaceAll(RegExp(r'[ _-]'), '')
+          .toUpperCase() ==
+      'W9PRO';
 
   static WearableSdkSource fromDeviceId(String deviceId) {
     final normalized = deviceId.trim().toLowerCase();
