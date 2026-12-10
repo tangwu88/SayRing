@@ -217,6 +217,38 @@ int main(void) {
         NSCAssert(CoolWearClosedSleepSummaries([sleep subarrayWithRange:NSMakeRange(1,3)], now).count == 0, @"missing start invented");
         NSMutableArray *conflicting = [sleep mutableCopy]; [conflicting addObject:@{@"SleepStartTime":@1790993660,@"SleepType":@5}];
         NSCAssert(CoolWearClosedSleepSummaries(conflicting, now).count == 0, @"conflicting stage accepted");
+        NSMutableArray *previousNight = [NSMutableArray array];
+        for (NSDictionary *row in sleep) {
+            [previousNight addObject:@{@"SleepStartTime": @([row[@"SleepStartTime"] longLongValue] - 86400),
+                                       @"SleepType": row[@"SleepType"]}];
+        }
+        CoolWearHistoryBatch *firstSleepBatch = CoolWearHistoryBatchForPacket(nil);
+        [firstSleepBatch accept:@{@"curItemCount": @4, @"remainItemCount": @4, @"sleepInfos": previousNight}
+                            key:@"sleepInfos"];
+        NSArray *firstNight = CoolWearSettleSleepHistoryBatch(firstSleepBatch, now);
+        NSCAssert(firstNight.count == 1 && firstSleepBatch.settled, @"first closed sleep push did not settle");
+
+        CoolWearHistoryBatch *secondSleepBatch = CoolWearHistoryBatchForPacket(firstSleepBatch);
+        [secondSleepBatch accept:@{@"curItemCount": @2, @"remainItemCount": @4,
+                                   @"sleepInfos": [sleep subarrayWithRange:NSMakeRange(0, 2)]}
+                             key:@"sleepInfos"];
+        NSCAssert(CoolWearSettleSleepHistoryBatch(secondSleepBatch, now).count == 0 &&
+                  CoolWearHistoryBatchForPacket(secondSleepBatch) == secondSleepBatch,
+                  @"partial sleep push was discarded or reported as closed");
+        [secondSleepBatch accept:@{@"curItemCount": @2, @"remainItemCount": @2,
+                                   @"sleepInfos": [sleep subarrayWithRange:NSMakeRange(2, 2)]}
+                             key:@"sleepInfos"];
+        NSArray *secondNight = CoolWearSettleSleepHistoryBatch(secondSleepBatch, now);
+        NSCAssert(secondNight.count == 1 && secondSleepBatch.settled &&
+                  ![firstNight[0][@"time"] isEqual:secondNight[0][@"time"]] &&
+                  [[firstSleepBatch status] isEqual:@"complete"],
+                  @"a later closed sleep push overwrote or was merged with the previous night");
+
+        CoolWearHistoryBatch *emptySleep = CoolWearHistoryBatchForPacket(secondSleepBatch);
+        [emptySleep accept:@{@"curItemCount": @0, @"remainItemCount": @0, @"sleepInfos": @[]} key:@"sleepInfos"];
+        NSCAssert(CoolWearSettleSleepHistoryBatch(emptySleep, now).count == 0 && emptySleep.settled &&
+                  [[CoolWearHistoryBatchForPacket(emptySleep) status] isEqual:@"not_received"],
+                  @"an empty reply must not complete the next receive window");
         NSCAssert(CoolWearUnsigned(@0.5,1) == nil && CoolWearUnsigned(@YES,1) == nil, @"invalid charging flag accepted");
         puts("CoolWear native history/battery/name/capability/RRI policy: PASS (synthetic inputs, not hardware acceptance)");
     }

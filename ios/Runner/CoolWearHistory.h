@@ -19,6 +19,7 @@ static inline NSString *CoolWearHistoryMetric(NSInteger type) {
 @property(nonatomic) NSUInteger expected;
 @property(nonatomic) BOOL finalSeen;
 @property(nonatomic) BOOL malformed;
+@property(nonatomic) BOOL settled;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *rows;
 - (void)accept:(id)packet key:(NSString *)key;
 - (NSString *)status;
@@ -55,6 +56,10 @@ static inline NSString *CoolWearHistoryMetric(NSInteger type) {
     return self.rows.count || self.malformed || self.finalSeen ? @"partial" : @"not_received";
 }
 @end
+
+static inline CoolWearHistoryBatch *CoolWearHistoryBatchForPacket(CoolWearHistoryBatch *batch) {
+    return batch && !batch.settled ? batch : [CoolWearHistoryBatch new];
+}
 
 static inline NSDictionary *CoolWearHistoryValues(NSInteger type, NSDictionary *sample) {
     if (type == 61) return CoolWearRriHrvValues(sample);
@@ -128,4 +133,25 @@ static inline NSArray<NSDictionary *> *CoolWearClosedSleepSummaries(NSArray *row
         } else { previous = time; previousStage = stage; }
     }
     return result;
+}
+
+// Call after the receive window. The settled batch can still supply its sync
+// result, while a later independent push starts with its own counters.
+static inline NSArray<NSDictionary *> *CoolWearSettleSleepHistoryBatch(CoolWearHistoryBatch *batch, NSDate *now) {
+    NSString *status = [batch status];
+    if ([status isEqual:@"no_data"]) {
+        batch.settled = YES;
+        return @[];
+    }
+    if (![status isEqual:@"complete"]) return @[];
+    NSArray *rows = batch.rows.allValues;
+    for (NSDictionary *row in rows) {
+        if (!CoolWearSampleDate(row[@"SleepStartTime"], now) || !CoolWearUnsigned(row[@"SleepType"], 255)) {
+            batch.malformed = YES;
+            return @[];
+        }
+    }
+    NSArray *summaries = CoolWearClosedSleepSummaries(rows, now);
+    if (summaries.count) batch.settled = YES;
+    return summaries;
 }

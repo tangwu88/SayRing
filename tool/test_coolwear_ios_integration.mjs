@@ -45,15 +45,20 @@ test('owner-scoped iOS recovery continues after empty scans and repeats a fresh 
 test('one-shot sleep packets are processed after automatic recovery without a manual sync lock', () => {
   const passive = bridge.slice(bridge.indexOf('- (void)schedulePassiveSleepHistory'), bridge.indexOf('- (void)finalizeSleepBatch:'));
   assert.match(passive, /generation != weakSelf.connectionGeneration/);
-  assert.match(passive, /weakSelf\.historyBatches\[@6\] syncRecords:nil/);
+  assert.match(passive, /weakSelf\.scheduledPassiveSleepBatch != batch/);
+  assert.match(passive, /weakSelf\.historyBatches\[@6\] == batch/);
+  assert.match(passive, /\[weakSelf finalizeSleepBatch:batch syncRecords:nil\]/);
   assert.doesNotMatch(passive, /sendCmdToDevice|pendingSync\s*=/);
   assert.match(bridge, /if \(type.integerValue == 6\) \[self schedulePassiveSleepHistory\]/);
   assert.match(bridge, /for \(NSDictionary \*record in records\) \[self emitPassiveRecord:record\];\s*\[self schedulePassiveSleepHistory\]/);
   assert.match(bridge, /emit:@"capabilitiesUpdated" payload:\[self capabilities\]/);
-  assert.match(bridge, /self.passiveSleepScheduled = NO/);
+  assert.match(bridge, /self\.scheduledPassiveSleepBatch = nil/);
   const finalize = bridge.slice(bridge.indexOf('- (void)finalizeSleepBatch:'), bridge.indexOf('- (void)readBattery'));
-  assert.match(finalize, /\[\[batch status\] isEqual:@"complete"\]/);
+  assert.match(finalize, /CoolWearSettleSleepHistoryBatch\(batch, now\)/);
   assert.match(finalize, /\[self.historyRecords\[record\[@"id"\]\] isEqual:record\]/);
+  assert.match(bridge, /CoolWearHistoryBatchForPacket\(self.historyBatches\[type\]\)/);
+  assert.match(bridge, /CoolWearHistoryBatchForPacket\(self.syncBatches\[type\]\)/);
+  assert.match(bridge, /self\.syncBatches\[@6\]\.settled.*removeObjectForKey:@6/);
 });
 
 test('health monitoring uses complete SDK state and verifies writes with a fresh read', () => {
@@ -184,7 +189,9 @@ test('mixed data is never converted into fake history completion', () => {
   assert.match(bridge, /type.integerValue == 6 \? @\[\] : batch.rows.allValues/);
   assert.match(bridge, /if \(!\[metric isEqual:@"sleep"\]\)/);
   const sleep = bridge.slice(bridge.indexOf('- (void)finalizeSleepHistory'), bridge.indexOf('- (void)readBattery'));
-  assert.match(sleep, /\[\[batch status\] isEqual:@"complete"\]/);
+  assert.match(sleep, /CoolWearSettleSleepHistoryBatch\(batch, now\)/);
+  const settlement = read('ios/Runner/CoolWearHistory.h').split('CoolWearSettleSleepHistoryBatch(')[1];
+  assert.match(settlement, /if \(!\[status isEqual:@"complete"\]\) return @\[\]/);
 });
 
 test('measurement is session guarded and requires a real fresh sample', () => {

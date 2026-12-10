@@ -102,7 +102,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
 @property(nonatomic) BOOL recoveryScheduled;
 @property(nonatomic) BOOL recoveryScanning;
 @property(nonatomic) BOOL recoveryConnecting;
-@property(nonatomic) BOOL passiveSleepScheduled;
+@property(nonatomic, strong) CoolWearHistoryBatch *scheduledPassiveSleepBatch;
 @property(nonatomic, copy) NSDictionary *monitoringSnapshot;
 @property(nonatomic, copy) NSDictionary *monitoringExpected;
 @property(nonatomic, copy) FlutterResult pendingMonitoringRead;
@@ -999,16 +999,20 @@ static void CoolWearOnMain(dispatch_block_t block) {
 }
 
 - (void)schedulePassiveSleepHistory {
-    if (self.passiveSleepScheduled || !self.dataDeliveryReady || ![self isResolved] || !self.historyBatches[@6]) return;
-    self.passiveSleepScheduled = YES;
+    CoolWearHistoryBatch *batch = self.historyBatches[@6];
+    if (!self.dataDeliveryReady || ![self isResolved] || !batch || batch.settled ||
+        self.scheduledPassiveSleepBatch == batch) return;
+    self.scheduledPassiveSleepBatch = batch;
     NSUInteger generation = self.connectionGeneration;
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (!weakSelf || generation != weakSelf.connectionGeneration) return;
-        weakSelf.passiveSleepScheduled = NO;
+        if (!weakSelf || generation != weakSelf.connectionGeneration || weakSelf.scheduledPassiveSleepBatch != batch) return;
+        weakSelf.scheduledPassiveSleepBatch = nil;
         // This only processes real packets already received. No extra BLE
         // command or long-running sync lock may block manual measurements.
-        if (weakSelf.dataDeliveryReady) [weakSelf finalizeSleepBatch:weakSelf.historyBatches[@6] syncRecords:nil];
+        if (weakSelf.dataDeliveryReady && weakSelf.historyBatches[@6] == batch && !batch.settled) {
+            [weakSelf finalizeSleepBatch:batch syncRecords:nil];
+        }
     });
 }
 
@@ -1016,15 +1020,10 @@ static void CoolWearOnMain(dispatch_block_t block) {
     // Do not infer stage durations across a packet gap or publish an interim
     // summary as a second observation. Only the settled, validated batch may
     // update a stable session-end record.
-    if (![[batch status] isEqual:@"complete"] || ![self isResolved]) return;
-    for (NSDictionary *row in batch.rows.allValues) {
-        if (!CoolWearSampleDate(row[@"SleepStartTime"], NSDate.date) || !CoolWearUnsigned(row[@"SleepType"], 255)) {
-            batch.malformed = YES;
-            return;
-        }
-    }
-    for (NSDictionary *sample in CoolWearClosedSleepSummaries(batch.rows.allValues, NSDate.date)) {
-        NSDate *date = CoolWearSampleDate(sample[@"time"], NSDate.date);
+    if (![self isResolved]) return;
+    NSDate *now = NSDate.date;
+    for (NSDictionary *sample in CoolWearSettleSleepHistoryBatch(batch, now)) {
+        NSDate *date = CoolWearSampleDate(sample[@"time"], now);
         if (!date) continue;
         NSDictionary *record = [self record:@"sleep" values:sample[@"values"] date:date origin:@"watch_history"];
         if (records) records[record[@"id"]] = record;
@@ -1085,6 +1084,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
     }
     if (!self.historySnapshotDelivered) {
         [self.syncBatches addEntriesFromDictionary:self.historyBatches];
+        if (self.syncBatches[@6].settled) [self.syncBatches removeObjectForKey:@6];
         [self.syncRecords addEntriesFromDictionary:self.historyRecords];
         self.historySnapshotDelivered = YES;
     }
@@ -1397,14 +1397,14 @@ static void CoolWearOnMain(dispatch_block_t block) {
         // The SDK can push mixed history on connection. Do not retain or
         // publish a child packet without its current read-only feature lease.
         if (!SRActivitySleepMetricAllowed(CoolWearHistoryMetric(type.integerValue))) return;
-        CoolWearHistoryBatch *batch = self.historyBatches[type];
-        if (!batch) self.historyBatches[type] = batch = [CoolWearHistoryBatch new];
+        CoolWearHistoryBatch *batch = CoolWearHistoryBatchForPacket(self.historyBatches[type]);
+        self.historyBatches[type] = batch;
         NSArray *packets = [data isKindOfClass:NSArray.class] ? data : @[data ?: NSNull.null];
         if (packets.count > 512) { batch.malformed = YES; return; }
         for (id packet in packets) [batch accept:packet key:historyKey];
         if (self.pendingSync) {
-            CoolWearHistoryBatch *syncBatch = self.syncBatches[type];
-            if (!syncBatch) self.syncBatches[type] = syncBatch = [CoolWearHistoryBatch new];
+            CoolWearHistoryBatch *syncBatch = CoolWearHistoryBatchForPacket(self.syncBatches[type]);
+            self.syncBatches[type] = syncBatch;
             if (syncBatch != batch) for (id packet in packets) [syncBatch accept:packet key:historyKey];
         }
         NSString *metric = CoolWearHistoryMetric(type.integerValue);
@@ -1601,7 +1601,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
     self.measurementAcknowledged = NO;
     self.pendingHrvRecord = nil;
     self.dataDeliveryReady = NO;
-    self.passiveSleepScheduled = NO;
+    self.scheduledPassiveSleepBatch = nil;
     self.currentActivitySeen = NO;
     self.freshActivityInSync = NO;
     [self.pendingPassiveRecords removeAllObjects];
