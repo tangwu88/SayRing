@@ -6563,11 +6563,13 @@ class AppController extends ChangeNotifier {
         partialRead = true;
       }
       if (!isCurrent()) return;
-      deviceSettingsStatus = settings.isEmpty && !heartRateWarningSupported
-          ? '当前戒指未提供可设置的健康检测项目'
-          : partialRead
-          ? '主要设置已读取，部分项目可稍后刷新'
-          : '设置已同步';
+      if (settings.isEmpty && !heartRateWarningSupported) {
+        deviceSettingsStatus = partialRead
+            ? '读取戒指设置失败，请点击重试'
+            : '当前戒指未提供可设置的健康检测项目';
+      } else {
+        deviceSettingsStatus = partialRead ? '主要设置已读取，部分项目可稍后刷新' : '设置已同步';
+      }
     } on PlatformException catch (error) {
       if (!isCurrent()) return;
       deviceSettingsStatus = autoMeasureSettings.isEmpty

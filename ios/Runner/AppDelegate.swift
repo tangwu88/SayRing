@@ -1723,6 +1723,49 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
       }
       return
     }
+    if call.method == "readW8Monitoring" || call.method == "writeW8Monitoring" {
+      #if canImport(YCProductSDK) && !targetEnvironment(simulator)
+      guard let target = policyArguments["expectedDeviceId"] as? String,
+            let identifier = UUID(uuidString: target), let peripheral = YCProduct.shared.currentPeripheral,
+            peripheral.identifier == identifier, peripheral.state == .connected else {
+        result(FlutterError(code: "NOT_CONNECTED", message: "请先连接手表", details: nil))
+        return
+      }
+      func current() -> Bool {
+        YCProduct.shared.currentPeripheral === peripheral && peripheral.state == .connected
+      }
+      if call.method == "readW8Monitoring" {
+        YCProduct.queryDeviceUserConfiguration(peripheral) { state, response in
+          DispatchQueue.main.async {
+            guard current() else {
+              result(FlutterError(code: "NOT_CONNECTED", message: "设备连接已变化", details: nil)); return
+            }
+            if state == .unsupported { result(nil); return }
+            guard state == .succeed, let configuration = response as? YCProductUserConfiguration,
+                  [0, 1].contains(configuration.heartMonitoringModel) else {
+              result(FlutterError(code: "AUTO_MEASURE_READ_FAILED", message: "未读取到手表监测设置", details: nil)); return
+            }
+            result(["enabled": configuration.heartMonitoringModel == 1, "minutes": configuration.monitoringInterval])
+          }
+        }
+      } else {
+        guard let enabled = policyArguments["enabled"] as? Bool,
+              let minutes = policyArguments["minutes"] as? Int, (1...60).contains(minutes) else {
+          result(FlutterError(code: "INVALID_ARGUMENT", message: "请先读取手表监测间隔", details: nil)); return
+        }
+        YCProduct.setDeviceHealthMonitoringMode(peripheral, isEnable: enabled, interval: UInt8(minutes)) { state, _ in
+          DispatchQueue.main.async {
+            if current() && state == .succeed { result(nil) } else {
+              result(FlutterError(code: "AUTO_MEASURE_WRITE_FAILED", message: "手表未确认设置", details: nil))
+            }
+          }
+        }
+      }
+      #else
+      result(FlutterMethodNotImplemented)
+      #endif
+      return
+    }
     if call.method == "getYuchengEcgSampleRate" {
       #if canImport(YCProductSDK) && !targetEnvironment(simulator)
       if let target = policyArguments["expectedDeviceId"] as? String,
@@ -1852,6 +1895,8 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
       adapter.readSportRecords(result)
     case "readAutoMeasureSettings":
       adapter.readAutoMeasureSettings(result)
+    case "readAutoMeasureIntervals":
+      adapter.readAutoMeasureIntervals(result)
     case "setAutoMeasureSetting":
       adapter.setAutoMeasureSetting(
         arguments?["type"] as? String ?? "",
@@ -1978,6 +2023,7 @@ private protocol WearableAdapter: AnyObject {
   func stopSport(_ result: @escaping FlutterResult)
   func readSportRecords(_ result: @escaping FlutterResult)
   func readAutoMeasureSettings(_ result: @escaping FlutterResult)
+  func readAutoMeasureIntervals(_ result: @escaping FlutterResult)
   func setAutoMeasureSetting(_ type: String, enabled: Bool, result: @escaping FlutterResult)
   func readHeartRateWarning(_ result: @escaping FlutterResult)
   func setHeartRateWarning(_ value: Int, result: @escaping FlutterResult)
@@ -2022,6 +2068,7 @@ private final class UnconfiguredWearableAdapter: WearableAdapter {
   func stopSport(_ result: @escaping FlutterResult) { missing(result) }
   func readSportRecords(_ result: @escaping FlutterResult) { missing(result) }
   func readAutoMeasureSettings(_ result: @escaping FlutterResult) { missing(result) }
+  func readAutoMeasureIntervals(_ result: @escaping FlutterResult) { missing(result) }
   func setAutoMeasureSetting(_ type: String, enabled: Bool, result: @escaping FlutterResult) {
     missing(result)
   }
@@ -2056,6 +2103,33 @@ private struct W9Measurement: Equatable {
 }
 
 #if canImport(VeepooBleSDK) && !targetEnvironment(simulator)
+// Vendor completions may arrive after a timeout or after connecting another watch.
+private final class VeepooMonitoringRequest {
+  private var reply: FlutterResult?
+  private let isCurrent: () -> Bool
+
+  init(reply: @escaping FlutterResult, isCurrent: @escaping () -> Bool) {
+    self.reply = reply
+    self.isCurrent = isCurrent
+    DispatchQueue.main.asyncAfter(deadline: .now() + 18) { [self] in
+      if active { finish(FlutterError(code: "AUTO_MEASURE_READ_TIMEOUT", message: "设备设置未确认，请重新读取", details: nil)) }
+    }
+  }
+
+  var active: Bool {
+    guard reply != nil else { return false }
+    if isCurrent() { return true }
+    finish(FlutterError(code: "NOT_CONNECTED", message: "设备连接已变化，请重新读取", details: nil))
+    return false
+  }
+
+  func finish(_ value: Any?) {
+    let completion = reply
+    reply = nil
+    completion?(value)
+  }
+}
+
 private final class VeepooWearableAdapter: WearableAdapter {
   private struct DeferredDeviceOperation {
     let execute: () -> Void
@@ -2074,7 +2148,12 @@ private final class VeepooWearableAdapter: WearableAdapter {
   private var userScanInProgress = false
   private var connectResult: FlutterResult?
   private var userProfile: [String: Any] = [:]
-  private var autoMeasureModels: [String: VPAutoMonitTestModel] = [:]
+  private enum MonitoringSwitch {
+    case schedule(VPAutoMonitTestModel)
+    case basic(VPSettingBaseFunctionSwitchType)
+  }
+  private var monitoringSwitches: [String: MonitoringSwitch] = [:]
+  private var monitoringGeneration: UInt = 0
   private var activeSportMode: String?
   private var cameraRemoteActive = false
   private var screenBrightModel: VPDeviceBrightModel?
@@ -2567,6 +2646,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
 
   private func beginWatchFaceSession(routeID: String) {
     watchFaceSessionGate.beginSession(routeID: routeID)
+    monitoringSwitches.removeAll()
     marketDialModel = nil
     marketDialModelSession = nil
     resetNativeWatchFaceCatalog()
@@ -2584,6 +2664,7 @@ private final class VeepooWearableAdapter: WearableAdapter {
 
   private func resetWatchFaceSession() {
     watchFaceSessionGate.endSession()
+    monitoringSwitches.removeAll()
     marketDialModel = nil
     marketDialModelSession = nil
     resetNativeWatchFaceCatalog()
@@ -3445,48 +3526,159 @@ private final class VeepooWearableAdapter: WearableAdapter {
     }
   }
 
-  func readAutoMeasureSettings(_ result: @escaping FlutterResult) {
-    guard let model = connected else {
-      result(FlutterError(code: "NOT_CONNECTED", message: "请先连接Say Ring设备", details: nil))
-      return
+  private func monitoringRequest(_ result: @escaping FlutterResult) -> VeepooMonitoringRequest? {
+    guard deviceSessionReady, let session = watchFaceSessionGate.currentSession,
+          connectedRouteID == session.routeID,
+          manager.peripheralModel.map(Self.routeIdentifier) == session.routeID else {
+      result(FlutterError(code: "AUTO_MEASURE_READ_FAILED", message: "请在设备连接就绪后重新读取", details: nil))
+      return nil
     }
-    guard model.autoMonitSwitchType > 0 else {
-      autoMeasureModels.removeAll()
-      result([String: Bool]())
-      return
-    }
-    manager.peripheralManage.veepooSDKReadAutoMonitSwitchInfo { [weak self] models in
-      guard let self else { return }
-      guard let models else {
-        result(FlutterError(code: "AUTO_MEASURE_READ_FAILED", message: "自动检测设置暂时无法读取", details: nil))
-        return
-      }
-      self.autoMeasureModels.removeAll()
-      for model in models {
-        guard let name = Self.autoMeasureName(model.type) else { continue }
-        self.autoMeasureModels[name] = model
-      }
-      result(self.autoMeasureModels.mapValues(\.on))
+    monitoringGeneration &+= 1
+    let generation = monitoringGeneration
+    return VeepooMonitoringRequest(reply: result) { [weak self] in
+      guard let self else { return false }
+      return self.monitoringGeneration == generation && self.deviceSessionReady &&
+        !self.explicitDisconnectGate.isInFlight && self.watchFaceSessionGate.accepts(session) &&
+        self.manager.peripheralModel.map(Self.routeIdentifier) == session.routeID
     }
   }
 
+  private static func basicMonitoring(for model: VPPeripheralModel) -> [(String, VPSettingBaseFunctionSwitchType, Bool)] {
+    // The authenticated B8 packets advertise supported switches. Some firmware
+    // never calls the read callback for a switch it explicitly marks absent.
+    func state(_ data: Data?, at index: Int) -> UInt8? {
+      guard let data, data.first == 0xB8, data.indices.contains(index) else { return nil }
+      return data[index]
+    }
+    let first: Data? = model.deviceSwitchData
+    let second: Data? = model.deviceSwitchTwoData
+    let entries: [(String, VPSettingBaseFunctionSwitchType, UInt8?)] = [
+      ("heartRate", .automaticHRTest, state(first, at: 4)),
+      ("bloodPressure", .automaticBPTest, state(first, at: 5)),
+      ("hrv", .automaticHRVTest, state(first, at: 12)),
+      ("bodyTemperature", .automaticTemperatureTest, state(second, at: 4)),
+      ("stress", .stress, state(second, at: 9)),
+      ("bloodGlucose", .automaticBloodGlucoseTest, state(second, at: 7)),
+      ("bloodOxygen", .automaticOxygenTest, nil)
+    ]
+    return entries.compactMap { name, type, state in state == 0 ? nil : (name, type, state == 1 || state == 2) }
+  }
+
+  func readAutoMeasureSettings(_ result: @escaping FlutterResult) {
+    guard let request = monitoringRequest(result) else { return }
+    guard let model = manager.peripheralModel else { return }
+    let hasSchedule = model.autoMonitSwitchType > 0
+    let isW9S = Self.isW9S(model.deviceName)
+    var usingBasic = false
+    func readBasic() {
+      guard request.active, !usingBasic else { return }
+      usingBasic = true
+      var settings: [String: Bool] = [:]
+      var switches: [String: MonitoringSwitch] = [:]
+      let candidates = Self.basicMonitoring(for: model)
+      var failed = false
+      var next = 0
+      func readNext() {
+        guard request.active else { return }
+        guard next < candidates.count else {
+          let packet: Data? = model.deviceSwitchData
+          if settings.isEmpty && (failed || hasSchedule || packet?.first != 0xB8) {
+            request.finish(FlutterError(code: "AUTO_MEASURE_READ_FAILED", message: "自动检测设置暂时无法读取", details: nil))
+          } else {
+            self.monitoringSwitches = switches
+            request.finish(settings)
+          }
+          return
+        }
+        let index = next
+        let (key, type, advertised) = candidates[index]
+        // Keep the remaining confirmed options readable if this firmware is
+        // silent for one optional command. Ignore its eventual late callback.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+          guard request.active, next == index else { return }
+          failed = true
+          next += 1
+          readNext()
+        }
+        self.manager.peripheralManage.veepooSDKSettingBaseFunctionType(type, settingState: .readFunctionState) { state in
+          DispatchQueue.main.async {
+            guard request.active, index == next else { return }
+            switch state {
+            case .functionCompleteOpen, .functionCompleteClose:
+              settings[key] = state == .functionCompleteOpen
+              switches[key] = .basic(type)
+            case .functionCompleteUnknown: failed = failed || advertised
+            default: failed = true
+            }
+            next += 1
+            readNext()
+          }
+        }
+      }
+      readNext()
+    }
+    guard hasSchedule else {
+      if isW9S { readBasic() }
+      else { monitoringSwitches.removeAll(); request.finish([String: Bool]()) }
+      return
+    }
+    if isW9S { DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: readBasic) }
+    manager.peripheralManage.veepooSDKReadAutoMonitSwitchInfo { models in
+      DispatchQueue.main.async {
+        guard request.active, !usingBasic else { return }
+        var settings: [String: Bool] = [:]
+        var switches: [String: MonitoringSwitch] = [:]
+        for item in models ?? [] {
+          guard let name = Self.autoMeasureName(item.type) else { continue }
+          settings[name] = item.on
+          switches[name] = .schedule(item)
+        }
+        if settings.isEmpty && isW9S { readBasic(); return }
+        guard models != nil else {
+          request.finish(FlutterError(code: "AUTO_MEASURE_READ_FAILED", message: "自动检测设置暂时无法读取", details: nil))
+          return
+        }
+        self.monitoringSwitches = switches
+        request.finish(settings)
+      }
+    }
+  }
+
+  func readAutoMeasureIntervals(_ result: @escaping FlutterResult) {
+    guard let request = monitoringRequest(result) else { return }
+    // The basic switch response has no interval. Show only a cadence returned by the watch.
+    request.finish(monitoringSwitches.compactMapValues { source -> [String: Any]? in
+      guard case .schedule(let model) = source, model.timeInterval > 0 else { return nil }
+      return ["minutes": Int(model.timeInterval), "canModify": false]
+    })
+  }
+
   func setAutoMeasureSetting(_ type: String, enabled: Bool, result: @escaping FlutterResult) {
-    guard connected != nil else {
-      result(FlutterError(code: "NOT_CONNECTED", message: "请先连接Say Ring设备", details: nil))
+    guard let request = monitoringRequest(result) else { return }
+    guard let source = monitoringSwitches[type] else {
+      request.finish(FlutterError(code: "AUTO_MEASURE_UNSUPPORTED", message: "请先读取设备支持的监测项目", details: nil))
       return
     }
-    guard let model = autoMeasureModels[type] else {
-      result(FlutterError(code: "AUTO_MEASURE_UNSUPPORTED", message: "当前戒指不支持该自动检测功能，请先刷新设置", details: nil))
-      return
-    }
-    let previous = model.on
-    model.on = enabled
-    manager.peripheralManage.veepooSDKSetAutoMonitSwitch(with: model) { success, _ in
-      if success {
-        result(nil)
-      } else {
-        model.on = previous
-        result(FlutterError(code: "AUTO_MEASURE_WRITE_FAILED", message: "自动检测设置写入失败", details: nil))
+    let failure = FlutterError(code: "AUTO_MEASURE_WRITE_FAILED", message: "自动检测设置写入失败", details: nil)
+    switch source {
+    case .schedule(let model):
+      let previous = model.on
+      model.on = enabled
+      manager.peripheralManage.veepooSDKSetAutoMonitSwitch(with: model) { success, _ in
+        DispatchQueue.main.async {
+          guard request.active else { return }
+          if !success { model.on = previous }
+          request.finish(success ? nil : failure)
+        }
+      }
+    case .basic(let key):
+      manager.peripheralManage.veepooSDKSettingBaseFunctionType(key, settingState: enabled ? .settingFunctionOpen : .settingFunctionClose) { state in
+        DispatchQueue.main.async {
+          guard request.active else { return }
+          let expected: VPSettingFunctionCompleteState = enabled ? .functionCompleteOpen : .functionCompleteClose
+          // After this ACK AppController re-reads the switch before displaying success.
+          request.finish(state == expected || state == .functionCompleteComplete ? nil : failure)
+        }
       }
     }
   }
@@ -4088,6 +4280,11 @@ private final class VeepooWearableAdapter: WearableAdapter {
     let name = displayName(rawName)
     return name.range(of: #"^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?W9(?:[ _-]*(?:S|PRO))?(?:[ _-]+[0-9A-F]{4})?$"#,
                       options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  private static func isW9S(_ rawName: String?) -> Bool {
+    displayName(rawName).range(of: #"^(?:(?:SD[ _-]*WATCH|WATCH|SD)[ _-]+)?W9[ _-]*S(?:[ _-]+[0-9A-F]{4})?$"#,
+                               options: [.regularExpression, .caseInsensitive]) != nil
   }
 
   private static func displayName(_ rawName: String?) -> String {

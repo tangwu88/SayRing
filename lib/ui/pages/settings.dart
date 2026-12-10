@@ -1259,7 +1259,14 @@ class _PermissionManagementPageState extends State<PermissionManagementPage>
               interval.minutes > 0
                   ? uiCopy(
                       context,
-                      "每 {p0} 分钟（戒指固定）",
+                      const {
+                            WearableSdkSource.veepoo,
+                            WearableSdkSource.yucheng,
+                          }.contains(
+                            widget.controller.connectedDevice?.sdkSource,
+                          )
+                          ? "每 {p0} 分钟"
+                          : "每 {p0} 分钟（戒指固定）",
                       parameters: [interval.minutes],
                     )
                   : uiCopy(context, "戒指固定"),

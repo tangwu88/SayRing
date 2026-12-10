@@ -80,9 +80,13 @@ class YuchengPayloadMapper {
     if (!activitySleepOnly) {
       add('isSupportHealthMonitoring', DeviceFeature.healthMonitoring);
     }
+    final hasWatchMonitoring =
+        watchMeasurements && f['hasMonitoringReadback'] == true;
+    if (hasWatchMonitoring) features.add(DeviceFeature.healthMonitoring);
     add('isSupportScreen', DeviceFeature.screenDisplay);
     add('isSupportWatchFace', DeviceFeature.watchFaces);
-    const implementedFeatures = {
+    final implementedFeatures = {
+      if (hasWatchMonitoring) DeviceFeature.healthMonitoring,
       DeviceFeature.findWatch,
       DeviceFeature.camera,
       DeviceFeature.watchFaces,

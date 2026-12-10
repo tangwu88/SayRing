@@ -1881,6 +1881,7 @@ const legacyUiEnglish = <String, String>{
   "步数目标": "Step goal",
   "步行": "Walking",
   "每 {p0} 分钟（戒指固定）": "Every {p0} min (fixed by the ring)",
+  "每 {p0} 分钟": "Every {p0} min",
   "每天": "Every day",
   "每张图片不能超过 10MB。": "Each photo must be no larger than 10 MB.",
   "每日数据": "Daily data",

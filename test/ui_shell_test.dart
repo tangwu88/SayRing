@@ -5481,6 +5481,22 @@ void main() {
   );
 
   test(
+    'an unconfirmed optional setting can be retried from an empty page',
+    () async {
+      final controller = AppController(
+        MemorySessionVault(),
+        _NoopApi(),
+        MemoryHealthStore(),
+        _UnconfirmedHealthWarningWearable(),
+      )..connectedDevice = const DeviceInfo(id: 'watch-1', name: 'QA Watch');
+      addTearDown(controller.dispose);
+      await controller.refreshDeviceSettings();
+      expect(controller.autoMeasureSettings, isEmpty);
+      expect(controller.deviceSettingsStatus, '读取戒指设置失败，请点击重试');
+    },
+  );
+
+  test(
     'health settings coalesce duplicate entry reads and retry capability startup',
     () async {
       final wearable = _TransientHealthMonitoringWearable();
@@ -6506,6 +6522,12 @@ class _QRingCameraWearable extends _NoopWearable {
     }
     mode = values['enabled'] == true ? 5 : 0;
   }
+}
+
+class _UnconfirmedHealthWarningWearable extends _NoopWearable {
+  @override
+  Future<int?> readHeartRateWarning() async =>
+      throw PlatformException(code: 'READ_FAILED');
 }
 
 class _NoopWearable implements WearableBridge {

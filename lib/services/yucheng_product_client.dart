@@ -93,6 +93,13 @@ abstract interface class YuchengProductClient {
   Future<YuchengOperationResult<void>> changeWatchFace(int dialId);
 }
 
+typedef YuchengMonitoringSetting = ({bool enabled, int minutes});
+
+abstract interface class YuchengMonitoringClient {
+  Future<YuchengMonitoringSetting?> readMonitoring(String deviceId);
+  Future<void> writeMonitoring(String deviceId, bool enabled, int minutes);
+}
+
 abstract interface class YuchengEcgClient {
   Future<YuchengOperationResult<int>> ecgSampleRate(String deviceId);
   Future<YuchengOperationResult<void>> startEcg();
@@ -101,7 +108,7 @@ abstract interface class YuchengEcgClient {
 }
 
 class PluginYuchengProductClient
-    implements YuchengProductClient, YuchengEcgClient {
+    implements YuchengProductClient, YuchengEcgClient, YuchengMonitoringClient {
   PluginYuchengProductClient({yc.YcProductPlugin? plugin})
     : _plugin = plugin ?? yc.YcProductPlugin();
   final yc.YcProductPlugin _plugin;
@@ -315,6 +322,8 @@ class PluginYuchengProductClient
       'isSupportAlarm': f.isSupportAlarm,
       'isSupportWeather': f.isSupportTodayWeather,
       'isSupportHealthMonitoring': f.isSupportHeartRate,
+      'hasMonitoringReadback':
+          defaultTargetPlatform == TargetPlatform.iOS && f.isSupportHeartRate,
       'isSupportScreen': f.isSupportWristBrightScreen,
       'isSupportWatchFace': f.isSupportWatchFace,
       'isSupportOta': f.isSupportOta,
@@ -431,6 +440,29 @@ class PluginYuchengProductClient
   }) async => _r(
     await _plugin.appControlMeasureHealthData(enabled, _measurement(type)),
   );
+  @override
+  Future<YuchengMonitoringSetting?> readMonitoring(String deviceId) async {
+    final data = await _iosWearableMethods.invokeMapMethod<String, Object?>(
+      'readW8Monitoring',
+      {'expectedDeviceId': deviceId},
+    );
+    if (data == null) return null;
+    final enabled = data['enabled'];
+    final minutes = data['minutes'];
+    if (enabled is! bool || minutes is! int) {
+      throw PlatformException(code: 'AUTO_MEASURE_READ_FAILED');
+    }
+    return (enabled: enabled, minutes: minutes);
+  }
+
+  @override
+  Future<void> writeMonitoring(String deviceId, bool enabled, int minutes) =>
+      _iosWearableMethods.invokeMethod<void>('writeW8Monitoring', {
+        'expectedDeviceId': deviceId,
+        'enabled': enabled,
+        'minutes': minutes,
+      });
+
   @override
   Future<YuchengOperationResult<int>> ecgSampleRate(String deviceId) async {
     try {

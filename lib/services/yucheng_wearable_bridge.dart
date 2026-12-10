@@ -18,6 +18,7 @@ class YuchengWearableBridge
     implements
         WearableBridge,
         WearableDeviceDetailsBridge,
+        WearableAutoMeasureIntervalBridge,
         WearableSportPauseBridge,
         WearableConnectionRecoveryBridge {
   YuchengWearableBridge({
@@ -58,6 +59,7 @@ class YuchengWearableBridge
   final Map<String, String> _scannedHardwareAddresses = {};
   bool _needsInitialHealthSettle = false;
   bool _capabilitiesResolved = false;
+  YuchengMonitoringSetting? _monitoring;
   HealthMetric? _activeMeasurementMetric;
   DateTime? _measurementStartedAt;
   int? _activeSportType;
@@ -173,6 +175,7 @@ class YuchengWearableBridge
     _hardwareAddress = _scannedHardwareAddresses[deviceId];
     _capabilities = null;
     _capabilitiesResolved = false;
+    _monitoring = null;
     _needsInitialHealthSettle = true;
     unawaited(_publishCapabilitiesWhenReady());
     unawaited(_loadDeviceInfo(generation, deviceId, publish: true));
@@ -229,6 +232,7 @@ class YuchengWearableBridge
     _deviceId = saved.identifier;
     _capabilities = null;
     _capabilitiesResolved = false;
+    _monitoring = null;
     _needsInitialHealthSettle = true;
     unawaited(_publishCapabilitiesWhenReady());
     unawaited(_loadDeviceInfo(generation, saved.identifier, publish: true));
@@ -421,6 +425,7 @@ class YuchengWearableBridge
     _capabilities = null;
     _capabilityLoad = null;
     _capabilitiesResolved = false;
+    _monitoring = null;
     _needsInitialHealthSettle = false;
     _activeMeasurementMetric = null;
     _measurementStartedAt = null;
@@ -882,18 +887,87 @@ class YuchengWearableBridge
         : records;
   }
 
+  bool get _canReadWatchMonitoring =>
+      _isW8 &&
+      _capabilities?.integratedFeatures.contains(
+            DeviceFeature.healthMonitoring,
+          ) ==
+          true;
+
   @override
-  Future<Map<String, bool>> readAutoMeasureSettings() async =>
+  Future<Map<String, bool>> readAutoMeasureSettings() async {
+    final target = _connectedId;
+    final generation = _connectionGeneration;
+    final client = _client;
+    if (_isW8 && client is YuchengMonitoringClient && !_capabilitiesResolved) {
+      await getCapabilities();
+      _requireDeviceSession(generation, target);
+    }
+    if (!_canReadWatchMonitoring || client is! YuchengMonitoringClient) {
+      if (_isW8) return const {};
       throw _unsupported();
+    }
+    final setting = await (client as YuchengMonitoringClient)
+        .readMonitoring(target)
+        .timeout(healthReadTimeout);
+    if (!_isCurrentDeviceSession(generation, target)) {
+      throw PlatformException(code: 'NOT_CONNECTED');
+    }
+    _monitoring = setting;
+    return setting == null ? const {} : {'heartRate': setting.enabled};
+  }
+
+  @override
+  Future<Map<String, AutoMeasureIntervalSetting>>
+  readAutoMeasureIntervals() async {
+    final minutes = _monitoring?.minutes;
+    if (!_canReadWatchMonitoring ||
+        minutes == null ||
+        minutes < 1 ||
+        minutes > 60) {
+      return const {};
+    }
+    return {
+      'heartRate': AutoMeasureIntervalSetting(
+        minutes: minutes,
+        stepMinutes: 1,
+        canModify: false,
+      ),
+    };
+  }
+
+  @override
+  Future<void> setAutoMeasureInterval(String type, int minutes) async =>
+      throw _unsupported();
+
   @override
   Future<void> setAutoMeasureSetting(String type, bool enabled) async {
-    _connectedId;
+    final target = _connectedId;
+    if (_isW8 && type == 'heartRate') {
+      final client = _client;
+      final minutes = _monitoring?.minutes;
+      if (!_canReadWatchMonitoring ||
+          client is! YuchengMonitoringClient ||
+          minutes == null ||
+          minutes < 1 ||
+          minutes > 60) {
+        throw _unsupported();
+      }
+      await (client as YuchengMonitoringClient)
+          .writeMonitoring(target, enabled, minutes)
+          .timeout(healthReadTimeout);
+      return;
+    }
     if (activitySleepOnly || type != 'heart_rate') throw _unsupported();
     _require(await _client.setHealthMonitoring(enabled));
   }
 
   @override
-  Future<int?> readHeartRateWarning() async => throw _unsupported();
+  Future<int?> readHeartRateWarning() async {
+    if (_canReadWatchMonitoring) return null;
+    throw _unsupported();
+  }
+
   @override
   Future<void> setHeartRateWarning(int value) async {
     _connectedId;
