@@ -932,6 +932,38 @@ void main() {
     expect(find.text('常见问题'), findsOneWidget);
   });
 
+  testWidgets('feedback issue type fits and remains selectable at 2x English', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 812));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: const FeedbackPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Feature suggestion'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Device connection').last);
+    await tester.pumpAndSettle();
+
+    final field = find.byType(DropdownButtonFormField<String>);
+    expect(tester.state<FormFieldState<String>>(field).value, '设备连接');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('关于我们手动检查统一交给根级更新门禁', (tester) async {
     final controller = _controller();
     final updateGate = AppUpdateGateController();
