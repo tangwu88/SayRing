@@ -1018,54 +1018,62 @@ void main() {
     );
   }
 
-  testWidgets(
-    'care invite creates a WeChat card and reshares the same invitation',
-    (tester) async {
-      final calls = _recordNativeShares(tester);
-      final api = _ConnectedRingApi();
-      final controller =
-          AppController(
-              MemorySessionVault(),
-              api,
-              MemoryHealthStore(),
-              _DisconnectedRing(),
-            )
-            ..session = Session(
-              accessToken: 'fixture',
-              refreshToken: '',
-              expiresAt: DateTime.utc(2099),
-              memberId: 'fixture',
-              accountKey: 'global:fixture',
-              displayName: 'Fixture',
-            );
-      addTearDown(controller.dispose);
-      api.availability.complete({'care': true});
-      await controller.refreshRingCapabilities();
-      await tester.pumpWidget(
-        MaterialApp(home: RingInvitationsPage(controller: controller)),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Share invitation link'));
-      await tester.pumpAndSettle();
-      expect(api.invitationPosts, 1);
-      expect(calls.single.method, 'shareWechatWebpage');
-      expect(
-        calls.single.arguments['url'],
-        'https://app.saydian.cn/global/say-ring/invite#ABCDEFGHJKLMNPQRSTUV',
-      );
-      expect(calls.single.arguments['title'], 'Say Ring · Care invitation');
-      expect(find.text('Copy link'), findsNothing);
-      await tester.tap(find.byType(PopupMenuButton<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Share invitation'));
-      await tester.pumpAndSettle();
-      expect(api.invitationPosts, 1);
-      expect(calls, hasLength(2));
-      expect(calls.last.arguments, calls.first.arguments);
-      expect(tester.takeException(), isNull);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
-  );
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      'care invite shares a titled link and reshares the same invitation ($platform)',
+      (tester) async {
+        final calls = _recordNativeShares(tester);
+        final api = _ConnectedRingApi();
+        final controller =
+            AppController(
+                MemorySessionVault(),
+                api,
+                MemoryHealthStore(),
+                _DisconnectedRing(),
+              )
+              ..session = Session(
+                accessToken: 'fixture',
+                refreshToken: '',
+                expiresAt: DateTime.utc(2099),
+                memberId: 'fixture',
+                accountKey: 'global:fixture',
+                displayName: 'Fixture',
+              );
+        addTearDown(controller.dispose);
+        api.availability.complete({'care': true});
+        await controller.refreshRingCapabilities();
+        await tester.pumpWidget(
+          MaterialApp(home: RingInvitationsPage(controller: controller)),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Share invitation link'));
+        await tester.pumpAndSettle();
+        expect(api.invitationPosts, 1);
+        const url =
+            'https://app.saydian.cn/global/say-ring/invite#ABCDEFGHJKLMNPQRSTUV';
+        const title = 'Say Ring · Care invitation';
+        final args = calls.single.arguments;
+        expect(
+          args[platform == TargetPlatform.android ? 'title' : 'subject'],
+          title,
+        );
+        expect(
+          args[platform == TargetPlatform.android ? 'url' : 'text'],
+          platform == TargetPlatform.android ? url : '$title\n$url',
+        );
+        expect(find.text('Copy link'), findsNothing);
+        await tester.tap(find.byType(PopupMenuButton<String>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Share invitation'));
+        await tester.pumpAndSettle();
+        expect(api.invitationPosts, 1);
+        expect(calls, hasLength(2));
+        expect(calls.last.arguments, calls.first.arguments);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
 
   for (final outcome in ['open', 'missing-app', 'unconfigured']) {
     testWidgets(
@@ -1233,12 +1241,18 @@ void main() {
           nativeShares.single.method,
           platform == TargetPlatform.android ? 'shareWechatWebpage' : 'share',
         );
+        final link = RingLink.url('share', posted['token'] as String);
+        final shareTitle = 'Say Ring · Sleep report';
+        final args = nativeShares.single.arguments;
         expect(
-          nativeShares.single.arguments[platform == TargetPlatform.android
-              ? 'url'
-              : 'text'],
-          RingLink.url('share', posted['token'] as String).toString(),
+          args[platform == TargetPlatform.android ? 'title' : 'subject'],
+          shareTitle,
         );
+        if (platform == TargetPlatform.android) {
+          expect(args['url'], link.toString());
+        } else {
+          expect(args['text'], '$shareTitle\n$link');
+        }
         expect(find.byType(CheckboxListTile), findsNothing);
         expect(tester.takeException(), isNull);
       },
@@ -1520,12 +1534,20 @@ void main() {
           native.single.method,
           platform == TargetPlatform.android ? 'shareWechatWebpage' : 'share',
         );
+        final link = RingLink.url('share', api.sent!['token'] as String);
+        final shareTitle = language == 'zh'
+            ? 'Say Ring · 心血管健康'
+            : 'Say Ring · Cardiovascular health';
+        final args = native.single.arguments;
         expect(
-          native.single.arguments[platform == TargetPlatform.android
-              ? 'url'
-              : 'text'],
-          RingLink.url('share', api.sent!['token'] as String).toString(),
+          args[platform == TargetPlatform.android ? 'title' : 'subject'],
+          shareTitle,
         );
+        if (platform == TargetPlatform.android) {
+          expect(args['url'], link.toString());
+        } else {
+          expect(args['text'], '$shareTitle\n$link');
+        }
         expect(tester.takeException(), isNull);
       },
       variant: TargetPlatformVariant.only(platform),

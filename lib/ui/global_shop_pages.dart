@@ -432,26 +432,31 @@ class _GlobalShopProductPageState extends State<GlobalShopProductPage> {
     final name = commerceText(product['displayName']).isNotEmpty
         ? commerceText(product['displayName'])
         : commerceText(product['name']);
-    final target = Uri.parse('${GlobalEnvironment.origin}/global/saidian-mall/')
-        .replace(
-          fragment:
-              '/pages/product/index?id=${Uri.encodeQueryComponent(widget.productId)}',
-        );
+    final title = name.isEmpty
+        ? ringText(context, '商品详情', 'Product details')
+        : name;
+    final target = Uri.parse(GlobalEnvironment.origin).replace(
+      pathSegments: ['global', 'say-ring', 'product', widget.productId],
+    );
     setState(() => _sharing = true);
     try {
       await ringShareLink(
         context,
         widget.controller,
         target,
-        title: name.isEmpty ? 'Say Ring' : name,
+        title: title,
         description: ringText(context, '打开查看商品详情', 'Open product details'),
         canPresent: current,
-        systemSubject: name,
-        systemText: '$name\n$target',
       );
     } catch (error) {
       if (mounted && current()) {
-        showRingShareError(context, error, target, canPresent: current);
+        showRingShareError(
+          context,
+          error,
+          target,
+          title: title,
+          canPresent: current,
+        );
       }
     } finally {
       if (mounted) setState(() => _sharing = false);

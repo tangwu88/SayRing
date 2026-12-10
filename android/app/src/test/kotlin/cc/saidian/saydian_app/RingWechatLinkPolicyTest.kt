@@ -40,6 +40,14 @@ class RingWechatLinkPolicyTest {
         )) assertFalse(invalid, RingWechatLinkPolicy.valid(appId, invalid))
     }
 
+    @Test fun `product cards allow only the public preview for a single product`() {
+        val product = "https://app.saydian.cn/global/say-ring/product/uuid-watch"
+        assertTrue(RingWechatLinkPolicy.valid(appId, product))
+        assertFalse(RingWechatLinkPolicy.valid(appId, product + "/other"))
+        assertFalse(RingWechatLinkPolicy.valid(appId, product + "?id=other"))
+        assertFalse(RingWechatLinkPolicy.valid(appId, product + "#other"))
+    }
+
     @Test fun `product cards allow only the first party product route and a bounded ID`() {
         val prefix = "https://app.saydian.cn/global/saidian-mall/#/pages/product/index?id="
         for (id in listOf("123", "uuid-product", "A".repeat(180))) {

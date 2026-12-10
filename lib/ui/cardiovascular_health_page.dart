@@ -548,8 +548,6 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
         },
       );
       if (!mounted || !anchor.mounted || !canPresent()) return;
-      _shareRetryKey = null;
-      _shareToken = null;
       link = RingLink.url('share', token);
       await ringShareLink(
         anchor,
@@ -561,13 +559,20 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
           '打开查看报告并回应',
           'Open the report and send a reply',
         ),
-        systemSubject: cardiovascularTitle(anchor),
         canPresent: canPresent,
       );
+      _shareRetryKey = null;
+      _shareToken = null;
     } catch (error) {
       if (!mounted || !anchor.mounted || !canPresent()) return;
       if (link != null) {
-        showRingShareError(anchor, error, link, canPresent: canPresent);
+        showRingShareError(
+          anchor,
+          error,
+          link,
+          title: 'Say Ring · ${cardiovascularTitle(anchor)}',
+          canPresent: canPresent,
+        );
       } else if (error is ApiException && error.statusCode == 409) {
         _shareRetryKey = null;
         _toast(

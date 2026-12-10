@@ -176,7 +176,7 @@ void main() {
   });
 
   testWidgets(
-    'iOS product sharing retains the original subject and text link',
+    'iOS shares the product title and its public preview link',
     (tester) async {
       const channel = MethodChannel('dev.fluttercommunity.plus/share');
       final calls = <MethodCall>[];
@@ -205,7 +205,7 @@ void main() {
       expect(calls.single.arguments['subject'], 'Watch details');
       expect(
         calls.single.arguments['text'],
-        'Watch details\nhttps://app.saydian.cn/global/saidian-mall/#/pages/product/index?id=uuid-watch',
+        'Watch details\nhttps://app.saydian.cn/global/say-ring/product/uuid-watch',
       );
       expect(tester.takeException(), isNull);
     },
@@ -248,7 +248,7 @@ void main() {
       expect(calls.single.method, 'shareWechatWebpage');
       expect(
         calls.single.arguments['url'],
-        'https://app.saydian.cn/global/saidian-mall/#/pages/product/index?id=uuid-watch',
+        'https://app.saydian.cn/global/say-ring/product/uuid-watch',
       );
       expect(calls.single.arguments['title'], 'Watch details');
       result.complete(true);

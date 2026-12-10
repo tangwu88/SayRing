@@ -38,16 +38,17 @@ class _RingInvitationsPageState extends State<RingInvitationsPage> {
       ModalRoute.isCurrentOf(context) != false;
 
   Future<void> _shareInvitation(Uri link) async {
+    final title = ringText(
+      context,
+      'Say Ring · 远程关爱邀请',
+      'Say Ring · Care invitation',
+    );
     try {
       await ringShareLink(
         context,
         widget.controller,
         link,
-        title: ringText(
-          context,
-          'Say Ring · 远程关爱邀请',
-          'Say Ring · Care invitation',
-        ),
+        title: title,
         description: ringText(
           context,
           '邀请你加入远程关爱，由你选择共享内容',
@@ -57,7 +58,13 @@ class _RingInvitationsPageState extends State<RingInvitationsPage> {
       );
     } catch (error) {
       if (mounted && _canPresent) {
-        showRingShareError(context, error, link, canPresent: () => _canPresent);
+        showRingShareError(
+          context,
+          error,
+          link,
+          title: title,
+          canPresent: () => _canPresent,
+        );
       }
     }
   }

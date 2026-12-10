@@ -130,21 +130,6 @@ Rect _shareAnchor(BuildContext context) {
       : const Rect.fromLTWH(0, 0, 1, 1);
 }
 
-Future<void> ringSystemShare(
-  BuildContext context,
-  Uri link, {
-  String? subject,
-  String? text,
-}) async {
-  await SharePlus.instance.share(
-    ShareParams(
-      subject: subject,
-      text: text ?? link.toString(),
-      sharePositionOrigin: _shareAnchor(context),
-    ),
-  );
-}
-
 Future<void> ringShareLink(
   BuildContext context,
   AppController controller,
@@ -152,16 +137,16 @@ Future<void> ringShareLink(
   required String title,
   required String description,
   required bool Function() canPresent,
-  String? systemSubject,
-  String? systemText,
 }) async {
   if (!context.mounted || !canPresent()) return;
   if (defaultTargetPlatform != TargetPlatform.android) {
-    await ringSystemShare(
-      context,
-      link,
-      subject: systemSubject,
-      text: systemText,
+    await SharePlus.instance.share(
+      ShareParams(
+        title: title,
+        subject: title,
+        text: '$title\n$link',
+        sharePositionOrigin: _shareAnchor(context),
+      ),
     );
     return;
   }
@@ -184,6 +169,7 @@ void showRingShareError(
   BuildContext context,
   Object error,
   Uri link, {
+  required String title,
   required bool Function() canPresent,
 }) {
   if (!context.mounted || !canPresent()) return;
@@ -203,10 +189,10 @@ void showRingShareError(
             : ringText(context, '分享面板未打开', 'Couldn’t open sharing'),
       ),
       action: SnackBarAction(
-        label: ringText(context, '复制链接', 'Copy link'),
+        label: ringText(context, '复制标题和链接', 'Copy title and link'),
         onPressed: () {
           if (context.mounted && canPresent()) {
-            ringCopy(context, link.toString());
+            ringCopy(context, '$title\n$link');
           }
         },
       ),
@@ -392,8 +378,6 @@ class _RingShareButtonState extends State<RingShareButton> {
           'snapshot': snapshot.toJson(),
         },
       );
-      _retrySnapshot = null;
-      _retryToken = null;
       if (!mounted || !_canPresent) return;
       issued = RingLink.url('share', token);
       await ringShareLink(
@@ -408,6 +392,8 @@ class _RingShareButtonState extends State<RingShareButton> {
         ),
         canPresent: () => mounted && _canPresent,
       );
+      _retrySnapshot = null;
+      _retryToken = null;
     } catch (error) {
       if (!mounted || !_canPresent) return;
       final link = issued;
@@ -422,6 +408,7 @@ class _RingShareButtonState extends State<RingShareButton> {
           context,
           error,
           link,
+          title: 'Say Ring · ${ringSnapshotTitle(context, snapshot.kind)}',
           canPresent: () => mounted && _canPresent,
         );
       }
