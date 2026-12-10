@@ -43,6 +43,7 @@ test('owner-scoped iOS recovery continues after empty scans and repeats a fresh 
 });
 
 test('one-shot sleep packets are processed after automatic recovery without a manual sync lock', () => {
+  assert.match(bridge, /if \(historyKey\) \{\s*if \(CoolWearEmptyHistoryCallback\(data\)\) return;/);
   const passive = bridge.slice(bridge.indexOf('- (void)schedulePassiveSleepHistory'), bridge.indexOf('- (void)finalizeSleepBatch:'));
   assert.match(passive, /generation != weakSelf.connectionGeneration/);
   assert.match(passive, /weakSelf\.scheduledPassiveSleepBatch != batch/);

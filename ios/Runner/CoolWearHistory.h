@@ -12,6 +12,12 @@ static inline NSString *CoolWearHistoryMetric(NSInteger type) {
              @47:@"body_temperature", @61:@"hrv"}[@(type)];
 }
 
+// The iOS SDK can emit a history callback with an empty Data dictionary.
+// It supplies no batch counts or rows. Only a counted empty packet is no_data.
+static inline BOOL CoolWearEmptyHistoryCallback(id data) {
+    return [data isKindOfClass:NSDictionary.class] && [data count] == 0;
+}
+
 // 同一厂商协议的剩余数包含本包：iOS SDK 直接将前两个字节解为
 // remainItemCount，第三字节为 curItemCount（未扣减）。末包为 1/1，
 // 不是 0/1；重复包不能增加已收条数，ACK 和混合信封不能证明完成。
@@ -31,6 +37,7 @@ static inline NSString *CoolWearHistoryMetric(NSInteger type) {
 }
 - (void)accept:(id)packet key:(NSString *)key {
     if (![packet isKindOfClass:NSDictionary.class]) { self.malformed = YES; return; }
+    if (CoolWearEmptyHistoryCallback(packet)) return;
     NSNumber *count = CoolWearUnsigned(packet[@"curItemCount"], 255);
     NSNumber *remain = CoolWearUnsigned(packet[@"remainItemCount"], 65535);
     id rows = packet[key];

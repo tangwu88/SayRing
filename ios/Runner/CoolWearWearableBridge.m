@@ -1389,6 +1389,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
     // has installed the account-owned connected-device session.
     NSString *historyKey = CoolWearHistoryKey(type.integerValue);
     if (historyKey) {
+        if (CoolWearEmptyHistoryCallback(data)) return;
         if (type.integerValue == DATA_TYPE_HISTORY_HRV_METRICS &&
             measurement == self.measurementGeneration && [self.activeMetric isEqual:@"hrv"]) {
             self.hrvHistoryPackets++;

@@ -229,15 +229,20 @@ int main(void) {
         NSCAssert(firstNight.count == 1 && firstSleepBatch.settled, @"first closed sleep push did not settle");
 
         CoolWearHistoryBatch *secondSleepBatch = CoolWearHistoryBatchForPacket(firstSleepBatch);
+        [secondSleepBatch accept:@{} key:@"sleepInfos"];
+        NSCAssert([[secondSleepBatch status] isEqual:@"not_received"],
+                  @"empty SDK callback counted as data or a failed batch");
         [secondSleepBatch accept:@{@"curItemCount": @2, @"remainItemCount": @4,
                                    @"sleepInfos": [sleep subarrayWithRange:NSMakeRange(0, 2)]}
                              key:@"sleepInfos"];
+        [secondSleepBatch accept:@{} key:@"sleepInfos"];
         NSCAssert(CoolWearSettleSleepHistoryBatch(secondSleepBatch, now).count == 0 &&
                   CoolWearHistoryBatchForPacket(secondSleepBatch) == secondSleepBatch,
                   @"partial sleep push was discarded or reported as closed");
         [secondSleepBatch accept:@{@"curItemCount": @2, @"remainItemCount": @2,
                                    @"sleepInfos": [sleep subarrayWithRange:NSMakeRange(2, 2)]}
                              key:@"sleepInfos"];
+        [secondSleepBatch accept:@{} key:@"sleepInfos"];
         NSArray *secondNight = CoolWearSettleSleepHistoryBatch(secondSleepBatch, now);
         NSCAssert(secondNight.count == 1 && secondSleepBatch.settled &&
                   ![firstNight[0][@"time"] isEqual:secondNight[0][@"time"]] &&
@@ -249,6 +254,10 @@ int main(void) {
         NSCAssert(CoolWearSettleSleepHistoryBatch(emptySleep, now).count == 0 && emptySleep.settled &&
                   [[CoolWearHistoryBatchForPacket(emptySleep) status] isEqual:@"not_received"],
                   @"an empty reply must not complete the next receive window");
+        CoolWearHistoryBatch *missingRows = [CoolWearHistoryBatch new];
+        [missingRows accept:@{@"curItemCount": @1, @"remainItemCount": @1} key:@"sleepInfos"];
+        NSCAssert([[missingRows status] isEqual:@"partial"],
+                  @"nonempty packet with missing sleep rows was ignored");
         NSCAssert(CoolWearUnsigned(@0.5,1) == nil && CoolWearUnsigned(@YES,1) == nil, @"invalid charging flag accepted");
         puts("CoolWear native history/battery/name/capability/RRI policy: PASS (synthetic inputs, not hardware acceptance)");
     }
