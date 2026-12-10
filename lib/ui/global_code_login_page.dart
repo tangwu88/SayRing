@@ -1,7 +1,5 @@
 import 'package:saydian_app/l10n/global_locale_controller.dart';
 import 'dart:async';
-import 'online_support_page.dart' show supportCopy;
-import 'prototype_pages.dart' show CustomerServicePage;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -396,31 +394,6 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
     }
   }
 
-  Future<void> _enterLocalMode() async {
-    if (_busy) return;
-    if (!_ageConfirmed) {
-      setState(() => _error = 'age');
-      showAuthConsentFeedback(context, _consentAnchor, _errorText());
-      return;
-    }
-    if (!_accepted) {
-      setState(() => _error = 'consent');
-      showAuthConsentFeedback(context, _consentAnchor, _errorText());
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.controller.enterLocalMode();
-    } catch (_) {
-      if (mounted) setState(() => _error = 'service');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   Future<void> _openLegal(GlobalLegalDocumentType document) async {
     final hasPublishedLegal =
         _capabilities?.consentVersion?.trim().isNotEmpty == true &&
@@ -477,11 +450,15 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
     }
     final compactAndroid =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-    final inlineHeading =
-        compactAndroid &&
-        Localizations.localeOf(context).languageCode == 'zh' &&
+    final compactHeader =
         MediaQuery.sizeOf(context).width >= 340 &&
         MediaQuery.textScalerOf(context).scale(16) <= 19.2;
+    final inlineHeading =
+        compactAndroid &&
+        compactHeader &&
+        Localizations.localeOf(context).languageCode == 'zh';
+    const brand = SaydianBrandLockup(width: 150, color: Colors.black);
+    const fieldPadding = EdgeInsets.symmetric(horizontal: 16, vertical: 14);
     final modeSwitch = Align(
       alignment: Alignment.centerRight,
       child: TextButton(
@@ -557,21 +534,15 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
             child: ListView(
-              padding: compactAndroid
-                  ? const EdgeInsets.fromLTRB(20, 4, 20, 16)
-                  : const EdgeInsets.fromLTRB(24, 12, 24, 24),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
               children: [
-                if (compactAndroid &&
-                    MediaQuery.textScalerOf(context).scale(16) <= 22.4)
+                if (compactHeader)
                   Row(
                     children: [
                       const Expanded(
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: SaydianBrandLockup(
-                            width: 150,
-                            color: Colors.black,
-                          ),
+                          child: brand,
                         ),
                       ),
                       urgentHelp,
@@ -579,9 +550,9 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                   )
                 else ...[
                   urgentHelp,
-                  const Center(child: SaydianBrandLockup(color: Colors.black)),
+                  const Align(alignment: Alignment.centerLeft, child: brand),
                 ],
-                SizedBox(height: compactAndroid ? 8 : 16),
+                const SizedBox(height: 12),
                 if (inlineHeading)
                   Row(
                     children: [
@@ -596,9 +567,9 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                 else
                   Text(
                     l.signIn,
-                    style: Theme.of(context).textTheme.headlineMedium,
+                    style: Theme.of(context).textTheme.headlineSmall,
                   ),
-                SizedBox(height: compactAndroid ? 8 : 12),
+                const SizedBox(height: 8),
                 if (_loading) const LinearProgressIndicator(),
                 if (_capabilities == null && !_loading)
                   TextButton.icon(
@@ -626,12 +597,7 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                         ]
                       : null,
                   decoration: InputDecoration(
-                    contentPadding: compactAndroid
-                        ? const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 14,
-                          )
-                        : null,
+                    contentPadding: fieldPadding,
                     labelText: _channel == AccountChannel.sms
                         ? l.phoneNumber
                         : l.email,
@@ -641,8 +607,7 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                   ),
                   onChanged: (_) => setState(_resetChallenge),
                 ),
-                if (!compactAndroid) modeSwitch,
-                SizedBox(height: compactAndroid ? 10 : 12),
+                const SizedBox(height: 10),
                 if (_passwordMode)
                   TextField(
                     key: const Key('code-login-password'),
@@ -652,12 +617,7 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                     autofillHints: const [AutofillHints.password],
                     decoration: InputDecoration(
                       labelText: l.password,
-                      contentPadding: compactAndroid
-                          ? const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            )
-                          : null,
+                      contentPadding: fieldPadding,
                     ),
                   )
                 else ...[
@@ -676,12 +636,7 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                     ],
                     decoration: InputDecoration(
                       labelText: l.verificationCode,
-                      contentPadding: compactAndroid
-                          ? const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            )
-                          : null,
+                      contentPadding: fieldPadding,
                       suffixIcon: compactAndroid
                           ? Padding(
                               padding: const EdgeInsets.only(right: 4),
@@ -696,7 +651,7 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                       child: sendCodeButton,
                     ),
                 ],
-                if (compactAndroid) modeSwitch,
+                modeSwitch,
                 if (!_passwordMode && _challenge != null)
                   Text(l.verificationSentTo(_challenge!.maskedIdentifier)),
                 if (!_passwordMode &&
@@ -827,15 +782,7 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                     ),
                   ],
                 ),
-                if (widget.controller.supportsLocalOnlyUse) ...[
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    key: const Key('local-ring-use-entry'),
-                    onPressed: _busy ? null : _enterLocalMode,
-                    icon: const Icon(Icons.watch_outlined),
-                    label: Text(_busy ? l.pleaseWait : uiCopy(context, "游客进入")),
-                  ),
-                ] else ...[
+                if (!widget.controller.supportsLocalOnlyUse) ...[
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
                     key: const Key('review-demo-entry'),
@@ -852,24 +799,6 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                     ),
                   ),
                 ],
-                if (widget.controller.onlineSupportApi != null)
-                  TextButton.icon(
-                    key: const Key('guest-support-entry'),
-                    onPressed: _busy
-                        ? null
-                        : () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => CustomerServicePage(
-                                isGlobalEdition: true,
-                                controller: widget.controller,
-                              ),
-                            ),
-                          ),
-                    icon: const Icon(Icons.support_agent_outlined),
-                    label: Text(
-                      supportCopy(context, '联系客服', 'Contact support'),
-                    ),
-                  ),
                 if (_capabilities?.wechatApp.enabled == true &&
                     (kIsWeb ||
                         defaultTargetPlatform != TargetPlatform.iOS)) ...[

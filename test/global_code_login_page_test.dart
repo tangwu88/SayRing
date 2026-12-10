@@ -8,9 +8,13 @@ import 'package:saydian_app/ui/brand_assets.dart';
 import 'package:saydian_app/ui/app_theme.dart';
 import 'package:saydian_app/ui/global_code_login_page.dart';
 
+class LoginSupportApi extends Fake implements OnlineSupportApi {}
+
 class CodeLoginController extends Fake implements AppController {
+  OnlineSupportApi? support;
+
   @override
-  OnlineSupportApi? get onlineSupportApi => null;
+  OnlineSupportApi? get onlineSupportApi => support;
   GlobalAccountIdentity? requested;
   GlobalAccountIdentity? signedIn;
   bool enteredDemo = false;
@@ -313,7 +317,9 @@ void main() {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: GlobalCodeLoginPage(
-            controller: WechatCodeLoginController()..localOnlySupported = true,
+            controller: WechatCodeLoginController()
+              ..localOnlySupported = true
+              ..support = LoginSupportApi(),
           ),
         ),
       );
@@ -330,7 +336,6 @@ void main() {
         'code-login-submit',
         'code-login-create',
         'code-login-recover',
-        'local-ring-use-entry',
         'global-wechat-login',
       ]) {
         final rect = tester.getRect(find.byKey(Key(key)));
@@ -344,6 +349,8 @@ void main() {
       expect(field.contains(send.center), isTrue);
       expect(send.right, lessThan(field.right));
       expect(mode.top, greaterThanOrEqualTo(field.bottom));
+      expect(find.byKey(const Key('local-ring-use-entry')), findsNothing);
+      expect(find.byKey(const Key('guest-support-entry')), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
@@ -401,7 +408,6 @@ void main() {
         'code-login-send',
         'code-login-consent',
         'code-login-submit',
-        'local-ring-use-entry',
         'global-wechat-login',
       ]) {
         await tester.scrollUntilVisible(
@@ -862,67 +868,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('local iPhone use is secondary to login and requires consent', (
-    tester,
-  ) async {
-    final controller = CodeLoginController()
-      ..localOnlySupported = true
-      ..capabilitiesFail = true;
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('zh'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: GlobalCodeLoginPage(controller: controller),
-      ),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'login stays focused on sign-in when the service is unavailable',
+    (tester) async {
+      final controller = CodeLoginController()
+        ..localOnlySupported = true
+        ..support = LoginSupportApi()
+        ..capabilitiesFail = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: GlobalCodeLoginPage(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(controller.capabilityRequests, 1);
-    expect(find.byKey(const Key('code-login-contact')), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('code-login-submit')),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(
-      tester
-          .widget<CheckboxListTile>(find.byKey(const Key('code-login-consent')))
-          .onChanged,
-      isNotNull,
-    );
-    expect(find.byKey(const Key('review-demo-entry')), findsNothing);
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('local-ring-use-entry')),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.byKey(const Key('local-ring-use-entry')));
-    await tester.pump();
-    expect(controller.enteredLocalMode, isFalse);
-    expect(find.text('请确认已满14周岁后继续'), findsWidgets);
-
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('code-login-minimum-age')),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const Key('code-login-minimum-age')),
-        matching: find.byType(Checkbox),
-      ),
-    );
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const Key('code-login-consent')),
-        matching: find.byType(Checkbox),
-      ),
-    );
-    await tester.tap(find.byKey(const Key('local-ring-use-entry')));
-    await tester.pumpAndSettle();
-    expect(controller.enteredLocalMode, isTrue);
-  });
+      expect(controller.capabilityRequests, 1);
+      expect(find.byKey(const Key('code-login-contact')), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('code-login-submit')),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(const Key('code-login-consent')),
+            )
+            .onChanged,
+        isNotNull,
+      );
+      expect(find.byKey(const Key('review-demo-entry')), findsNothing);
+      expect(find.byKey(const Key('local-ring-use-entry')), findsNothing);
+      expect(find.byKey(const Key('guest-support-entry')), findsNothing);
+      expect(controller.enteredLocalMode, isFalse);
+      final retry = find.widgetWithText(TextButton, '重试');
+      await tester.ensureVisible(retry);
+      controller.capabilitiesFail = false;
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(controller.capabilityRequests, 2);
+      expect(find.byKey(const Key('code-login-error')), findsNothing);
+    },
+  );
 
   testWidgets(
     'email tab restores password login without sending a verification code',
@@ -1185,9 +1175,11 @@ void main() {
   );
 
   testWidgets(
-    'iOS keeps login primary and offers one no-login ring entry',
+    'iOS keeps the compact sign-in form and urgent help',
     (tester) async {
-      final controller = WechatCodeLoginController()..localOnlySupported = true;
+      final controller = WechatCodeLoginController()
+        ..localOnlySupported = true
+        ..support = LoginSupportApi();
       await tester.pumpWidget(
         MaterialApp(
           locale: const Locale('zh'),
@@ -1205,14 +1197,12 @@ void main() {
         250,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('local-ring-use-entry')),
-        250,
-        scrollable: find.byType(Scrollable).first,
-      );
       expect(find.byKey(const Key('code-login-submit')), findsOneWidget);
-      expect(find.byKey(const Key('local-ring-use-entry')), findsOneWidget);
-      expect(find.text('游客进入'), findsOneWidget);
+      expect(find.byKey(const Key('local-ring-use-entry')), findsNothing);
+      expect(find.byKey(const Key('guest-support-entry')), findsNothing);
+      expect(find.text('游客进入'), findsNothing);
+      expect(find.text('联系客服'), findsNothing);
+      expect(find.byKey(const Key('login-urgent-help')), findsOneWidget);
       expect(find.text('可直接连接戒指；本机健康记录与账号云端数据分开保存。'), findsNothing);
       expect(find.byKey(const Key('review-demo-entry')), findsNothing);
     },
@@ -1220,14 +1210,26 @@ void main() {
   );
 
   testWidgets(
-    'iOS login page has a single local ring option gated by consent',
+    'iOS sign-in and legal controls remain reachable at twice the text size',
     (tester) async {
+      tester.view
+        ..physicalSize = const Size(320, 700)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       final controller = CodeLoginController()..localOnlySupported = true;
       await tester.pumpWidget(
         MaterialApp(
-          locale: const Locale('zh'),
+          theme: buildSaydianTheme(),
+          locale: const Locale('en'),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
           home: GlobalCodeLoginPage(controller: controller),
         ),
       );
@@ -1239,45 +1241,29 @@ void main() {
       );
       expect(find.byKey(const Key('code-login-submit')), findsOneWidget);
       expect(find.byKey(const Key('review-demo-entry')), findsNothing);
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('local-ring-use-entry')),
-        250,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.byKey(const Key('local-ring-use-entry')));
-      await tester.pump();
-      expect(controller.enteredLocalMode, isFalse);
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('code-login-minimum-age')),
-        250,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(const Key('code-login-minimum-age')),
-          matching: find.byType(Checkbox),
-        ),
-      );
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('code-login-consent')),
-        250,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(const Key('code-login-consent')),
-          matching: find.byType(Checkbox),
-        ),
-      );
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('local-ring-use-entry')),
-        -250,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.tap(find.byKey(const Key('local-ring-use-entry')));
-      await tester.pumpAndSettle();
-      expect(controller.enteredLocalMode, isTrue);
-      expect(controller.passwordLoginEmail, isNull);
+      for (final key in ['code-login-create', 'code-login-recover']) {
+        final action = find.byKey(Key(key));
+        await tester.scrollUntilVisible(
+          action,
+          140,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(action.hitTestable(), findsOneWidget);
+      }
+      for (final key in ['code-login-consent', 'code-login-minimum-age']) {
+        final choice = find.byKey(Key(key));
+        await tester.scrollUntilVisible(
+          choice,
+          -140,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(choice.hitTestable(), findsOneWidget);
+        expect(tester.widget<CheckboxListTile>(choice).value, isFalse);
+      }
+      expect(find.byKey(const Key('local-ring-use-entry')), findsNothing);
+      expect(find.byKey(const Key('guest-support-entry')), findsNothing);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
