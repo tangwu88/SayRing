@@ -191,8 +191,8 @@ test('mixed data is never converted into fake history completion', () => {
   assert.match(bridge, /if \(!\[metric isEqual:@"sleep"\]\)/);
   const sleep = bridge.slice(bridge.indexOf('- (void)finalizeSleepHistory'), bridge.indexOf('- (void)readBattery'));
   assert.match(sleep, /CoolWearSettleSleepHistoryBatch\(batch, now\)/);
-  const settlement = read('ios/Runner/CoolWearHistory.h').split('CoolWearSettleSleepHistoryBatch(')[1];
-  assert.match(settlement, /if \(!\[status isEqual:@"complete"\]\) return @\[\]/);
+  assert.match(history, /\[batch acceptPayload:data key:historyKey\]/);
+  assert.match(history, /\[syncBatch acceptPayload:data key:historyKey\]/);
 });
 
 test('measurement is session guarded and requires a real fresh sample', () => {

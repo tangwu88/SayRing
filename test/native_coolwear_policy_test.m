@@ -258,6 +258,53 @@ int main(void) {
         [missingRows accept:@{@"curItemCount": @1, @"remainItemCount": @1} key:@"sleepInfos"];
         NSCAssert([[missingRows status] isEqual:@"partial"],
                   @"nonempty packet with missing sleep rows was ignored");
+        // The bundled CEDataParser reports group counts, independently of
+        // the number of non-padding stage transitions inside each group.
+        NSDictionary *(^group)(NSUInteger, NSUInteger, NSArray *) =
+            ^NSDictionary *(NSUInteger remain, NSUInteger count, NSArray *stages) {
+                return @{@"remainItemCount": @(remain), @"curItemCount": @(count), @"sleepInfos": stages};
+            };
+        CoolWearHistoryBatch *grouped = [CoolWearHistoryBatch new];
+        [grouped acceptPayload:@[group(1, 1, sleep)] key:@"sleepInfos"];
+        NSCAssert([grouped.status isEqual:@"complete"] && grouped.rows.count == 4, @"a group was counted as a stage");
+        NSCAssert([CoolWearSettleSleepHistoryBatch(grouped, now) isEqual:closed] && grouped.settled,
+                  @"the SDK group did not produce the original wake time and durations");
+        CoolWearHistoryBatch *multi = [CoolWearHistoryBatch new];
+        NSArray *head = [sleep subarrayWithRange:NSMakeRange(0, 2)];
+        NSArray *tail = [sleep subarrayWithRange:NSMakeRange(2, 2)];
+        NSArray *both = @[group(2, 2, head), group(2, 2, tail)];
+        [multi acceptPayload:both key:@"sleepInfos"]; [multi acceptPayload:both key:@"sleepInfos"];
+        NSCAssert(multi.sleepGroups.count == 2 && [CoolWearSettleSleepHistoryBatch(multi, now) isEqual:closed],
+                  @"multi-group callback or repeat counted incorrectly");
+        CoolWearHistoryBatch *sleepGap = [CoolWearHistoryBatch new];
+        [sleepGap acceptPayload:@[group(1, 1, @[sleep.lastObject])] key:@"sleepInfos"];
+        [sleepGap acceptPayload:@[group(3, 1, head)] key:@"sleepInfos"];
+        [sleepGap acceptPayload:@[group(3, 1, head)] key:@"sleepInfos"];
+        NSCAssert([sleepGap.status isEqual:@"partial"] && CoolWearSettleSleepHistoryBatch(sleepGap, now).count == 0,
+                  @"sleep was inferred across a missing group");
+        [sleepGap acceptPayload:@[group(2, 1, @[sleep[2]])] key:@"sleepInfos"];
+        NSCAssert([sleepGap.status isEqual:@"complete"] && [CoolWearSettleSleepHistoryBatch(sleepGap, now) isEqual:closed],
+                  @"late group did not close the original night");
+        CoolWearHistoryBatch *partialGroup = [CoolWearHistoryBatch new];
+        [partialGroup acceptPayload:@[group(2, 1, sleep)] key:@"sleepInfos"];
+        NSCAssert([partialGroup.status isEqual:@"partial"] && [CoolWearSettleSleepHistoryBatch(partialGroup, now) isEqual:closed] &&
+                  !partialGroup.settled, @"complete night in a partial history lost or marked fully received");
+        [partialGroup acceptPayload:@[group(2, 1, previousNight)] key:@"sleepInfos"];
+        NSCAssert(partialGroup.malformed && !CoolWearSettleSleepHistoryBatch(partialGroup, now).count,
+                  @"conflicting payloads in the same group accepted");
+        CoolWearHistoryBatch *replay = [CoolWearHistoryBatch new];
+        [replay acceptPayload:@[group(2, 1, sleep)] key:@"sleepInfos"];
+        [replay acceptPayload:@[group(1, 1, sleep)] key:@"sleepInfos"];
+        NSCAssert(replay.malformed && !CoolWearSettleSleepHistoryBatch(replay, now).count,
+                  @"replayed group filled two transport positions");
+        CoolWearHistoryBatch *oldEnvelope = [CoolWearHistoryBatch new];
+        [oldEnvelope acceptPayload:@[group(4, 4, sleep)] key:@"sleepInfos"];
+        NSCAssert([CoolWearSettleSleepHistoryBatch(oldEnvelope, now) isEqual:closed], @"row-counted SDK envelope regressed");
+        CoolWearHistoryBatch *emptyGroups = [CoolWearHistoryBatch new];
+        [emptyGroups acceptPayload:@[] key:@"sleepInfos"];
+        NSCAssert([emptyGroups.status isEqual:@"not_received"], @"uncounted empty array fabricated a complete history");
+        [emptyGroups acceptPayload:@[group(1, 1, @[@{@"SleepStartTime": @YES, @"SleepType": @2}])] key:@"sleepInfos"];
+        NSCAssert(emptyGroups.malformed && !CoolWearSettleSleepHistoryBatch(emptyGroups, now).count, @"invalid group timestamp accepted");
         NSCAssert(CoolWearUnsigned(@0.5,1) == nil && CoolWearUnsigned(@YES,1) == nil, @"invalid charging flag accepted");
         puts("CoolWear native history/battery/name/capability/RRI policy: PASS (synthetic inputs, not hardware acceptance)");
     }

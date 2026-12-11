@@ -1400,13 +1400,11 @@ static void CoolWearOnMain(dispatch_block_t block) {
         if (!SRActivitySleepMetricAllowed(CoolWearHistoryMetric(type.integerValue))) return;
         CoolWearHistoryBatch *batch = CoolWearHistoryBatchForPacket(self.historyBatches[type]);
         self.historyBatches[type] = batch;
-        NSArray *packets = [data isKindOfClass:NSArray.class] ? data : @[data ?: NSNull.null];
-        if (packets.count > 512) { batch.malformed = YES; return; }
-        for (id packet in packets) [batch accept:packet key:historyKey];
+        [batch acceptPayload:data key:historyKey];
         if (self.pendingSync) {
             CoolWearHistoryBatch *syncBatch = CoolWearHistoryBatchForPacket(self.syncBatches[type]);
             self.syncBatches[type] = syncBatch;
-            if (syncBatch != batch) for (id packet in packets) [syncBatch accept:packet key:historyKey];
+            if (syncBatch != batch) [syncBatch acceptPayload:data key:historyKey];
         }
         NSString *metric = CoolWearHistoryMetric(type.integerValue);
         // Sleep is finalized once the bounded sync window has settled.

@@ -1,5 +1,7 @@
 # 修改与测试记录索引
 
+- [2026-12-11 R7 Ultra 睡眠回包与 iOS 1367 真机复测](SAY-RING-R7-ULTRA-IOS-SLEEP-20261210.md#12-月-11-日晨睡眠回包与-1367-修复)
+
 - [2026-12-11 W8 Ultra-R 与 W9S 健康监测、1.0.18 送审记录](SAY-RING-W8-W9-MONITORING-20261211.md)
 
 - [2026-12-05 Say Ring 支持 W8 与 W9 手表](SAY-RING-W8-W9-20261205.md)
