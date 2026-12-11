@@ -64,6 +64,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
 @property(nonatomic, strong) NSNumber *battery;
 @property(nonatomic, strong) NSDate *batteryDate;
 @property(nonatomic, strong) NSNumber *charging;
+@property(nonatomic, strong) NSDate *chargingDate;
 @property(nonatomic, copy) NSString *activeMetric;
 @property(nonatomic) NSUInteger manualPolicyGeneration;
 @property(nonatomic, strong) NSDate *measurementStart;
@@ -88,6 +89,8 @@ static void CoolWearOnMain(dispatch_block_t block) {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, CoolWearHistoryBatch *> *syncBatches;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *syncRecords;
 @property(nonatomic, strong) CoolWearHistoryReadEvidence *syncHistoryEvidence;
+@property(nonatomic, strong) NSMutableSet<NSNumber *> *syncCommandsPending;
+@property(nonatomic) BOOL syncCompletionScheduled;
 @property(nonatomic) BOOL historySnapshotDelivered;
 @property(nonatomic, copy) NSArray<NSNumber *> *requiredSyncTypes;
 @property(nonatomic) BOOL currentActivitySeen;
@@ -224,9 +227,11 @@ static void CoolWearOnMain(dispatch_block_t block) {
     NSUInteger connection = self.connectionGeneration;
     NSData *frame = [data copy];
     CoolWearOnMain(^{
+        BOOL currentActivity = type.integerValue == DATA_TYPE_REAL_SPORT;
         if (connection != self.connectionGeneration || self.syncHistoryEvidence != evidence ||
-            !self.pendingSync || ![self isResolved] || ![self.requiredSyncTypes containsObject:type]) return;
-        NSString *metric = CoolWearHistoryMetric(type.integerValue);
+            !self.pendingSync || ![self isResolved] ||
+            (!currentActivity && ![self.requiredSyncTypes containsObject:type])) return;
+        NSString *metric = currentActivity ? @"steps" : CoolWearHistoryMetric(type.integerValue);
         if (!metric || !SRActivitySleepMetricAllowed(metric)) return;
         if (request) {
             [evidence recordRequest:type serial:serial];
@@ -246,6 +251,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
             [evidence recordAcknowledgement:type serial:serial];
         } else if (emptyData && result == ParseDataSuccess) {
             [evidence recordEmptyReply:type];
+            [self scheduleHistoryCompletionIfReady];
         }
     });
 }
@@ -411,10 +417,14 @@ static void CoolWearOnMain(dispatch_block_t block) {
     if (mac && [macPattern firstMatchInString:mac options:0 range:NSMakeRange(0, mac.length)]) value[@"hardwareAddress"] = mac;
     if ([self.deviceInfo[@"version"] isKindOfClass:NSString.class]) value[@"firmwareVersion"] = self.deviceInfo[@"version"];
     if (self.battery) value[@"batteryPercent"] = self.battery;
-    if (self.batteryDate) value[@"battery"] = @{@"value": self.battery, @"scale": @100, @"isPercent": @YES,
-        @"chargeState": self.charging ? (self.charging.boolValue ? @"charging" : @"normal") : @"unknown",
-        @"updatedAt": [NSISO8601DateFormatter.new stringFromDate:self.batteryDate],
-        @"chargingUpdatedAt": [NSISO8601DateFormatter.new stringFromDate:self.batteryDate]};
+    if (self.batteryDate) {
+        NSISO8601DateFormatter *formatter = [NSISO8601DateFormatter new];
+        NSMutableDictionary *battery = [@{@"value": self.battery, @"scale": @100, @"isPercent": @YES,
+            @"chargeState": self.charging ? (self.charging.boolValue ? @"charging" : @"normal") : @"unknown",
+            @"updatedAt": [formatter stringFromDate:self.batteryDate]} mutableCopy];
+        if (self.chargingDate) battery[@"chargingUpdatedAt"] = [formatter stringFromDate:self.chargingDate];
+        value[@"battery"] = battery;
+    }
     return value;
 }
 
@@ -1024,7 +1034,35 @@ static void CoolWearOnMain(dispatch_block_t block) {
     NSDictionary *snapshot = result ? [self syncSnapshot] : nil;
     self.pendingSync = nil;
     self.syncHistoryEvidence = nil;
+    self.syncCommandsPending = nil;
+    self.syncCompletionScheduled = NO;
     if (result) result(snapshot);
+}
+
+- (BOOL)canFinishHistoryEarly {
+    if (!self.pendingSync || !self.syncHistoryEvidence || self.syncCommandsPending.count ||
+        ![self isResolved]) return NO;
+    if (!self.freshActivityInSync && ![self.syncHistoryEvidence hasEmptyReply:@(DATA_TYPE_REAL_SPORT)]) return NO;
+    return CoolWearHistoryStatusesAreTerminal([self syncSnapshot][@"statuses"]);
+}
+
+- (void)completeHistoryRead {
+    [self finalizeSleepHistory];
+    [self publishSyncReception];
+    [self finishSync];
+}
+
+- (void)scheduleHistoryCompletionIfReady {
+    if (self.syncCompletionScheduled || ![self canFinishHistoryEarly]) return;
+    self.syncCompletionScheduled = YES;
+    NSUInteger connection = self.connectionGeneration, sync = self.syncGeneration;
+    __weak typeof(self) weakSelf = self;
+    // Give callbacks already in the SDK queue time to enter the current batch.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 750 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (connection != weakSelf.connectionGeneration || sync != weakSelf.syncGeneration) return;
+        weakSelf.syncCompletionScheduled = NO;
+        if ([weakSelf canFinishHistoryEarly]) [weakSelf completeHistoryRead];
+    });
 }
 
 - (void)publishSyncReception {
@@ -1145,6 +1183,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
     [queries addObjectsFromArray:required];
     if (SRActivitySleepMetricAllowed(@"hrv") && CoolWearFlag(self.flags, @"hrvSupport") &&
         ![required containsObject:@61]) [queries addObject:@61];
+    self.syncCommandsPending = [NSMutableSet setWithArray:queries];
     __weak typeof(self) weakSelf = self;
     [queries enumerateObjectsUsingBlock:^(NSNumber *type, NSUInteger index, BOOL *stop) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(index * 450 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
@@ -1157,15 +1196,20 @@ static void CoolWearOnMain(dispatch_block_t block) {
             query.overtime = 2; query.repeatSendTimes = 0;
             // SDK 队列负责请求顺序；真正的数据批次在 receiveData 中处理。
             // 超时或 ACK 都不能被当成“无记录”，更不能触发写设置重试。
-            [weakSelf.product sendCmdToDevice:query complete:^(NSError *error) {}];
+            [weakSelf.product sendCmdToDevice:query complete:^(NSError *error) {
+                CoolWearAfterSDKCallback(^{
+                    if (generation != weakSelf.connectionGeneration || sync != weakSelf.syncGeneration ||
+                        !weakSelf.pendingSync) return;
+                    [weakSelf.syncCommandsPending removeObject:type];
+                    [weakSelf scheduleHistoryCompletionIfReady];
+                });
+            }];
         });
     }];
     [self publishSyncReception];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         if (generation == weakSelf.connectionGeneration && sync == weakSelf.syncGeneration && weakSelf.pendingSync) {
-            [weakSelf finalizeSleepHistory];
-            [weakSelf publishSyncReception];
-            [weakSelf finishSync];
+            [weakSelf completeHistoryRead];
         }
     });
 }
@@ -1272,6 +1316,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
     self.battery = nil;
     self.batteryDate = nil;
     self.charging = nil;
+    self.chargingDate = nil;
     self.awaitingInfo = NO;
     self.dataDeliveryReady = NO;
     self.monitoringSnapshot = nil;
@@ -1426,6 +1471,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
             else if (self.pendingPassiveRecords.count < 16384) self.pendingPassiveRecords[record[@"id"]] = record;
         }
         [self publishSyncReception];
+        [self scheduleHistoryCompletionIfReady];
         return;
     }
     // History can be pushed while metadata is still being read. Retain only
@@ -1468,6 +1514,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
         if ([self isResolved]) [self emit:@"capabilitiesUpdated" payload:[self capabilities]];
         if (type.integerValue == 6) [self schedulePassiveSleepHistory];
         [self publishSyncReception];
+        [self scheduleHistoryCompletionIfReady];
         // A final packet may precede earlier packets; a short quiet interval
         // cannot prove an earlier batch is not still on the way. Retain the
         // full bounded window; type 9 is never completion.
@@ -1512,12 +1559,18 @@ static void CoolWearOnMain(dispatch_block_t block) {
     } else if (self.pendingConnect && self.awaitingInfo && type.integerValue == DATA_TYPE_FUNCTION_CONTROL) {
         if (CoolWearHasKnownCapabilities(data)) self.flags = data;
     } else if (type.integerValue == DATA_TYPE_BATTERY_INFO) {
-        NSNumber *value = CoolWearNumber(data[@"battery_capacity"]);
-        if (value && value.doubleValue >= 0 && value.doubleValue <= 100) {
-            self.battery = value;
-            self.batteryDate = NSDate.date;
-            NSNumber *charger = CoolWearNumber(data[@"charger_status"]);
-            self.charging = CoolWearUnsigned(charger, 1);
+        NSNumber *value = CoolWearUnsigned(data[@"battery_capacity"], 100);
+        NSNumber *charger = CoolWearChargingFlag(data[@"charger_status"]);
+        if (value || charger) {
+            NSDate *now = NSDate.date;
+            if (value) {
+                self.battery = value;
+                self.batteryDate = now;
+            }
+            if (charger) {
+                self.charging = charger;
+                self.chargingDate = now;
+            }
             if ([self isResolved]) [self emit:@"deviceDetails" payload:[self details]];
             FlutterResult result = self.pendingBattery; self.pendingBattery = nil;
             if (result) result([self details]);
@@ -1987,6 +2040,8 @@ static void CoolWearOnMain(dispatch_block_t block) {
         self.pendingDisconnect = nil;
         self.pendingSync = nil;
         self.syncHistoryEvidence = nil;
+        self.syncCommandsPending = nil;
+        self.syncCompletionScheduled = NO;
         self.pendingBattery = nil;
         self.pendingMonitoringRead = nil;
         self.pendingMonitoringWrite = nil;

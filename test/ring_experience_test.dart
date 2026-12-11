@@ -41,11 +41,41 @@ import 'package:saydian_app/ui/app_theme.dart';
 class _OfflineRingApi extends Fake implements SaydianApi, GlobalAccountApi {}
 
 class _SharedCardioApi extends _ConnectedRingApi {
-  _SharedCardioApi({this.young = false, this.belowRange = false});
-  final bool young, belowRange;
+  _SharedCardioApi({
+    this.young = false,
+    this.belowRange = false,
+    this.analysisBlocked = false,
+    this.firstAnalysis = false,
+    this.invalidAnalysisNotice = false,
+  });
+  final bool young,
+      belowRange,
+      analysisBlocked,
+      firstAnalysis,
+      invalidAnalysisNotice;
   final eligibility = <String?>[];
   final periods = <String?>[];
   Map<String, Object?>? sent;
+  final analysisWrites = <String>[];
+  bool _permissionGranted = false;
+  bool _analysisRequested = false;
+
+  static const _noticePath =
+      '/api/saydian-app/v2/content/legal/health_ai_analysis?version=qwen-test-v1&locale=zh-Hans';
+
+  @override
+  Future<Map<String, Object?>> getGlobalLegalDocument(String path) async {
+    expect(path, _noticePath);
+    return {
+      'documentType': 'health_ai_analysis',
+      'locale': 'zh-Hans',
+      'version': invalidAnalysisNotice
+          ? 'retired-test-version'
+          : 'qwen-test-v1',
+      'reviewed': true,
+      'contentHtml': '<p>用于测试的千问健康摘要说明</p>',
+    };
+  }
 
   @override
   Future<Map<String, Object?>> requestRing(
@@ -60,7 +90,34 @@ class _SharedCardioApi extends _ConnectedRingApi {
       return {'id': 'cardio-share'};
     }
     if (method == 'GET' && path == 'cardiovascular/consent') {
+      if (firstAnalysis) {
+        return {
+          'granted': _permissionGranted,
+          'availableVersion': 'qwen-test-v1',
+          'document': {
+            'path': _noticePath,
+            'locale': 'zh-Hans',
+            'version': 'qwen-test-v1',
+          },
+        };
+      }
       return {'granted': true};
+    }
+    if (firstAnalysis && method == 'POST') {
+      if (path == 'cardiovascular/consent') {
+        expect(data, {'granted': true, 'version': 'qwen-test-v1'});
+        analysisWrites.add('permission');
+        _permissionGranted = true;
+        return {'granted': true};
+      }
+      if (path == 'cardiovascular/reports') {
+        expect(_permissionGranted, isTrue);
+        expect(data!['inputDigest'], 'cardio-fixture-2026-11-27');
+        expect(data['requestKey'], isA<String>());
+        analysisWrites.add('generate');
+        _analysisRequested = true;
+        return {'id': 'report-fixture'};
+      }
     }
     if (path != 'cardiovascular/risk-age') {
       return super.requestRing(
@@ -121,32 +178,45 @@ class _SharedCardioApi extends _ConnectedRingApi {
           },
         ],
       },
-      'availability': {'canGenerate': true, 'credits': 2, 'blocks': []},
-      'report': {
-        'id': 'report-fixture',
-        'status': 'READY',
-        'createdAt':
-            '$day'
-            'T11:00:00Z',
-        'inputDigest': digest,
-        'risk': risk,
-        'content': {
-          'summary': [
-            {'text': '心率记录可供回看。'},
-          ],
-          'suggestions': [
-            {'text': '继续记录。'},
-          ],
+      'availability': analysisBlocked
+          ? {
+              'canGenerate': false,
+              'credits': 0,
+              'reasons': ['请由会员在 App 内同意当前健康 AI 分析说明', '没有可用的健康报告次数'],
+            }
+          : firstAnalysis && !_permissionGranted
+          ? {
+              'canGenerate': false,
+              'credits': 2,
+              'blocks': ['consent'],
+            }
+          : {'canGenerate': true, 'credits': 2, 'blocks': []},
+      if (!analysisBlocked && (!firstAnalysis || _analysisRequested))
+        'report': {
+          'id': 'report-fixture',
+          'status': 'READY',
+          'createdAt':
+              '$day'
+              'T11:00:00Z',
+          'inputDigest': digest,
+          'risk': risk,
+          'content': {
+            'summary': [
+              {'text': '心率记录可供回看。'},
+            ],
+            'suggestions': [
+              {'text': '继续记录。'},
+            ],
+          },
+          'english': {
+            'summary': [
+              {'text': 'Your heart rate records are ready to review.'},
+            ],
+            'suggestions': [
+              {'text': 'Keep collecting your records.'},
+            ],
+          },
         },
-        'english': {
-          'summary': [
-            {'text': 'Your heart rate records are ready to review.'},
-          ],
-          'suggestions': [
-            {'text': 'Keep collecting your records.'},
-          ],
-        },
-      },
       'shareCard': {
         'age': young
             ? null
@@ -1379,6 +1449,100 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       },
       variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
+  testWidgets(
+    'cardiovascular AI shows exhausted balance without a consent step',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final api = _SharedCardioApi(analysisBlocked: true)
+        ..availability.complete({'sharing': true});
+      final controller =
+          AppController(
+              MemorySessionVault(),
+              api,
+              MemoryHealthStore(),
+              _DisconnectedRing(),
+            )
+            ..session = Session(
+              accessToken: 'fixture',
+              refreshToken: '',
+              expiresAt: DateTime.utc(2099),
+              memberId: 'cardio-fixture',
+              accountKey: 'global:cardio-fixture',
+              displayName: 'Synthetic',
+            );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: CardiovascularHealthPage(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final credits = find.text('可用分析次数为 0');
+      await tester.scrollUntilVisible(credits.hitTestable(), 140);
+      expect(credits, findsOneWidget);
+      expect(find.text('健康 AI 数据使用说明'), findsNothing);
+      expect(find.text('在线分析服务暂不可用'), findsNothing);
+      expect(find.text('生成分析 · 1 次'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final staleNotice in [false, true]) {
+    testWidgets(
+      'cardiovascular first use checks the published notice ($staleNotice)',
+      (tester) async {
+        FlutterSecureStorage.setMockInitialValues({});
+        final api = _SharedCardioApi(
+          firstAnalysis: true,
+          invalidAnalysisNotice: staleNotice,
+        )..availability.complete({'sharing': false});
+        final controller =
+            AppController(
+                MemorySessionVault(),
+                api,
+                MemoryHealthStore(),
+                _DisconnectedRing(),
+              )
+              ..session = Session(
+                accessToken: 'fixture',
+                refreshToken: '',
+                expiresAt: DateTime.utc(2099),
+                memberId: 'cardio-fixture',
+                accountKey: 'global:cardio-fixture',
+                displayName: 'Synthetic',
+              );
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: CardiovascularHealthPage(controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final generate = find.text('同意并生成 · 1 次');
+        expect(api.analysisWrites, isEmpty);
+        if (staleNotice) {
+          final pending = find.text('数据使用说明暂不可用，请刷新后重试');
+          await tester.scrollUntilVisible(pending.hitTestable(), 140);
+          expect(generate, findsNothing);
+        } else {
+          await tester.scrollUntilVisible(generate.hitTestable(), 140);
+          expect(find.textContaining('通义千问（Qwen）将收到'), findsOneWidget);
+          await tester.tap(generate);
+          await tester.pumpAndSettle();
+          expect(api.analysisWrites, ['permission', 'generate']);
+          expect(find.byType(AlertDialog), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+      },
     );
   }
 

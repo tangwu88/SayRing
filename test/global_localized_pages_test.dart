@@ -53,6 +53,8 @@ class _GlobalPageController extends Fake implements AppController {
   @override
   String get homeHealthCardOwner => 'test-owner';
   @override
+  String get ringExperienceOwner => 'test-owner:1';
+  @override
   bool get healthLibraryVisible => !isWellnessOnly;
   @override
   bool get isWellnessOnly => false;
@@ -80,6 +82,7 @@ class _GlobalPageController extends Fake implements AppController {
   @override
   bool canOpenHealthReminderEvent(String? id) => false;
   bool reviewed = false;
+  bool staleNotice = false;
   bool granted = false;
   String? selectedCategory;
   String? requestedArticle;
@@ -165,45 +168,55 @@ class _GlobalPageController extends Fake implements AppController {
   }
 
   @override
-  Future<HealthReportDashboard> loadHealthReportDashboard() async =>
-      HealthReportDashboard(
-        profile: HealthProfileSummary.fromMap({
-          'memberId': 'global-member',
-          'analysisConsent': {
-            'granted': granted,
-            'version': grantedVersion,
-            'availableVersion': reviewed ? 'reviewed-en-v2' : null,
-            'document': reviewed
-                ? {
-                    'path':
-                        '/api/saydian-app/v2/content/legal/health_ai_analysis',
-                    'locale': 'en',
-                    'version': 'reviewed-en-v2',
-                  }
-                : null,
-          },
-        }),
-        eligibility: HealthReportEligibility.fromMap({
-          'eligible': true,
-          'consentRequired': !granted,
-          'availableCredits': 1,
-          'minimumDistinctDays': 3,
-        }),
-        entitlements: HealthReportEntitlements.fromMap({
-          'availableReportCredits': 1,
-        }),
-        offers: const [],
-        reports: [
-          HealthReportSummary.fromMap({
-            'id': 'existing-report',
-            'status': 'ready',
-            'freePreview': {
-              'title': 'Existing English report',
-              'summary': 'Saved report remains available.',
-            },
-          }),
-        ],
-      );
+  Future<HealthReportDashboard>
+  loadHealthReportDashboard() async => HealthReportDashboard(
+    profile: HealthProfileSummary.fromMap({
+      'memberId': 'global-member',
+      'analysisConsent': {
+        'granted': granted,
+        'version': grantedVersion,
+        'availableVersion': reviewed ? 'reviewed-en-v2' : null,
+        'document': reviewed
+            ? {
+                'path':
+                    '/api/saydian-app/v2/content/legal/health_ai_analysis?version=reviewed-en-v2&locale=en',
+                'locale': 'en',
+                'version': 'reviewed-en-v2',
+              }
+            : null,
+      },
+    }),
+    eligibility: HealthReportEligibility.fromMap({
+      'eligible': true,
+      'consentRequired': !granted,
+      'availableCredits': 1,
+      'minimumDistinctDays': 3,
+    }),
+    entitlements: HealthReportEntitlements.fromMap({
+      'availableReportCredits': 1,
+    }),
+    offers: const [],
+    reports: [
+      HealthReportSummary.fromMap({
+        'id': 'existing-report',
+        'status': 'ready',
+        'freePreview': {
+          'title': 'Existing English report',
+          'summary': 'Saved report remains available.',
+        },
+      }),
+    ],
+  );
+
+  @override
+  Future<Map<String, Object?>> globalLegalDocument(String path) async => {
+    'documentType': 'health_ai_analysis',
+    'locale': 'en',
+    'version': staleNotice ? 'outdated-v1' : 'reviewed-en-v2',
+    'reviewed': true,
+    'contentHtml':
+        '<p>Reviewed notice. Qwen receives relevant health summaries.</p>',
+  };
 
   @override
   Future<void> setHealthAnalysisConsent(bool value, {String? version}) async {
@@ -612,6 +625,7 @@ void main() {
     (tester) async {
       final controller = _GlobalPageController()
         ..reviewed = true
+        ..staleNotice = true
         ..granted = true
         ..grantedVersion = 'outdated-v1';
       await _pump(tester, HealthProfilePage(controller: controller));
@@ -624,6 +638,35 @@ void main() {
       );
       expect(controller.grantCalls, 0);
       expect(controller.createCalls, 0);
+    },
+  );
+
+  testWidgets(
+    'health AI first use grants the displayed version with the generate tap',
+    (tester) async {
+      final controller = _GlobalPageController()..reviewed = true;
+      await _pump(tester, HealthProfilePage(controller: controller));
+      final generate = find.byKey(const Key('health-report-generate'));
+      await tester.scrollUntilVisible(
+        generate,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Agree and generate report'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Qwen receives relevant health summaries',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(controller.grantCalls, 0);
+      await tester.tap(generate);
+      await tester.pumpAndSettle();
+      expect(controller.grantCalls, 1);
+      expect(controller.grantedVersion, 'reviewed-en-v2');
+      expect(controller.createCalls, 1);
+      expect(find.byType(AlertDialog), findsNothing);
     },
   );
 }

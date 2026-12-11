@@ -2169,6 +2169,7 @@ class AppController extends ChangeNotifier {
   bool _homeHealthCardsSaving = false;
   int _homeHealthCardsRevision = 0;
   String get homeHealthCardOwner => _healthOwnerFor(session);
+  String get ringExperienceOwner => '$homeHealthCardOwner:$_sessionGeneration';
 
   List<HealthMetric> get homeHealthCardMetrics =>
       (isWellnessOnly
@@ -4567,6 +4568,14 @@ class AppController extends ChangeNotifier {
         (record.sleepTimeline == null ||
             matchesTarget(record.sleepTimeline!.deviceId));
 
+    void recordReadFailure(String message, {String? status}) {
+      _deviceSyncErrorMessage = message;
+      // Incomplete history stays eligible for another read. Only an
+      // actionable failure from an explicit refresh gets on-screen feedback.
+      syncStatus = initial ? '' : status ?? '';
+      if (syncStatus.isNotEmpty) errorMessage = message;
+    }
+
     final generation = ++_deviceSyncGeneration;
     // Any actual new read (including a user's retry) supersedes old evidence.
     _coolWearCapabilityHistoryRetry = null;
@@ -4790,22 +4799,21 @@ class AppController extends ChangeNotifier {
         'partial' => '血压记录尚未读完，可稍后再次同步',
         _ => null,
       };
-      if (watchSync?.complete == false && records.isNotEmpty) {
+      if (receivedRecords is WearableSyncResult &&
+          !receivedRecords.confirmedRanges &&
+          records.isNotEmpty) {
         unawaited(synchronizeCloud());
       }
       // History imports never create current physiological notifications.
       if (_sleepReadFailedDuringSync) {
-        syncStatus = '已保留读到的记录，部分睡眠数据读取失败';
-        _deviceSyncErrorMessage = '部分睡眠数据读取失败，已有记录已保留，请稍后重试';
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure(
+          '部分睡眠数据读取失败，已有记录已保留，请稍后重试',
+          status: '已保留读到的记录，部分睡眠数据读取失败',
+        );
       } else if (rejectedDevice) {
-        syncStatus = records.isEmpty ? '未能确认数据来源' : '已更新 ${records.length} 条';
-        _deviceSyncErrorMessage = '部分记录与当前戒指不匹配，请重新同步';
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure('部分记录与当前戒指不匹配，请重新同步', status: '未能确认数据来源');
       } else if (bloodPressureIssue != null) {
-        syncStatus = bloodPressureIssue;
-        _deviceSyncErrorMessage = bloodPressureIssue;
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure(bloodPressureIssue, status: bloodPressureIssue);
       } else if (receivedRecords is WearableSyncResult &&
           receivedRecords.confirmedRanges &&
           receivedRecords.protocolChecks.isNotEmpty) {
@@ -4817,20 +4825,7 @@ class AppController extends ChangeNotifier {
         succeeded = true;
       } else if (receivedRecords is WearableSyncResult &&
           !receivedRecords.complete) {
-        if (records.isNotEmpty &&
-            receivedRecords.statuses.values.contains('current')) {
-          syncStatus = '活动已更新，历史同步未完成';
-          _deviceSyncErrorMessage = '活动已更新，历史同步未完成';
-        } else if (receivedRecords.partial) {
-          syncStatus = records.isEmpty ? '部分数据未同步' : '已更新 ${records.length} 条';
-          _deviceSyncErrorMessage = records.isEmpty
-              ? '同步未完成，可稍后重试'
-              : '已保存 ${records.length} 条，可稍后再次同步';
-        } else {
-          syncStatus = '同步未完成';
-          _deviceSyncErrorMessage = '同步未完成，可稍后重试';
-        }
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure('部分历史记录待补读');
       } else {
         final readNotice = !initial
             ? bloodPressureStatus == 'no_data'
@@ -4931,15 +4926,12 @@ class AppController extends ChangeNotifier {
           if (!_isDeviceSyncCurrent(generation, deviceId, sessionGeneration)) {
             return false;
           }
-          syncStatus = '已更新 ${records.length} 条';
-          _deviceSyncErrorMessage = '已更新 ${records.length} 条，同步未完成，可稍后重试';
-          errorMessage = _deviceSyncErrorMessage;
+          recordReadFailure('部分历史记录待补读');
+          unawaited(synchronizeCloud());
           return false;
         }
         if (rejectedDevice) {
-          syncStatus = '已忽略其他设备数据';
-          _deviceSyncErrorMessage = '收到其他设备数据，已忽略';
-          errorMessage = _deviceSyncErrorMessage;
+          recordReadFailure('收到其他设备数据，已忽略', status: '未能确认数据来源');
           return false;
         }
       }
@@ -4949,15 +4941,13 @@ class AppController extends ChangeNotifier {
         return false;
       }
       if (error.code == 'COOLWEAR_SYNC_TIMEOUT') {
-        syncStatus = '戒指数据读取超时';
-        _deviceSyncErrorMessage = '未收到戒指的完整数据，请稍后重试';
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure('未收到戒指的完整数据，请稍后重试', status: '戒指数据读取超时');
         return false;
       }
-      syncStatus = '设备已连接，${initial ? '首次数据同步失败' : '历史数据同步失败'}';
-      _deviceSyncErrorMessage =
-          '设备已连接，但${_wearableErrorMessage(error, fallback: initial ? '首次数据同步失败' : '历史数据同步失败')}';
-      errorMessage = _deviceSyncErrorMessage;
+      recordReadFailure(
+        '设备已连接，但${_wearableErrorMessage(error, fallback: '数据读取失败，请稍后重试')}',
+        status: '数据读取失败',
+      );
     } catch (error, stack) {
       if (!_isDeviceSyncCurrent(generation, deviceId, sessionGeneration)) {
         return false;
@@ -4979,9 +4969,7 @@ class AppController extends ChangeNotifier {
           '[DeviceSync] ${error.runtimeType}\n${stack.toString().split('\n').take(4).join('\n')}',
         );
       }
-      syncStatus = '设备已连接，${initial ? '首次数据同步失败' : '历史数据同步失败'}';
-      _deviceSyncErrorMessage = '设备已连接，但数据读取失败，请稍后重试';
-      errorMessage = _deviceSyncErrorMessage;
+      recordReadFailure('设备已连接，但数据读取失败，请稍后重试', status: '数据读取失败');
     } finally {
       if (!idle.isCompleted) idle.complete();
       if (!succeeded &&
@@ -6371,7 +6359,11 @@ class AppController extends ChangeNotifier {
     }
     if (!stillCurrent()) return;
     sportRecords = localRecords;
-    if (device == null || !includeDevice || _firstRingBindingPending) {
+    if (device == null ||
+        !includeDevice ||
+        _firstRingBindingPending ||
+        (device.sdkSource == WearableSdkSource.coolwear &&
+            defaultTargetPlatform == TargetPlatform.iOS)) {
       if (includeDevice) {
         _sportHistoryReadScope = (generation, deviceId);
         _sportHistoryReadStatus = SportHistoryReadStatus.idle;
@@ -6383,11 +6375,27 @@ class AppController extends ChangeNotifier {
     _sportHistoryReadStatus = SportHistoryReadStatus.reading;
     notifyListeners();
     try {
+      // Android CoolWear can join the health transfer. Other readers wait
+      // for the active history read to release the device command queue.
+      if (!_usesCoolWearAndroid) await _deviceSyncIdle?.future;
+      if (!stillCurrent()) return;
+      if (_startingSport != null || activeSport != null) {
+        _sportHistoryReadStatus = SportHistoryReadStatus.idle;
+        notifyListeners();
+        return;
+      }
       List<SportRecord> records;
       bool partial = false;
       try {
         records = await _wearable.readSportRecords();
       } on PlatformException catch (error) {
+        if (error.code == 'SPORT_UNSUPPORTED') {
+          if (stillCurrent()) {
+            _sportHistoryReadStatus = SportHistoryReadStatus.idle;
+            notifyListeners();
+          }
+          return;
+        }
         if (error.code != 'COOLWEAR_SYNC_TIMEOUT') rethrow;
         partial = true;
         records = [];
@@ -10121,10 +10129,11 @@ class AppController extends ChangeNotifier {
         errorMessage = '收到无法识别的设备数据';
       }
     } else if (event.type == 'healthDataReady') {
-      if (connectedDevice != null &&
+      final device = connectedDevice;
+      if (device != null &&
           _connectedDeviceSessionGeneration == _sessionGeneration &&
           !isDeviceHistorySyncing) {
-        unawaited(syncDeviceData());
+        unawaited(_syncInitialDeviceData(device.id));
       }
     } else if (event.type == 'measurementProgress') {
       if (!_matchesActiveMeasurementEvent(event.payload)) return;

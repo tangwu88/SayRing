@@ -216,7 +216,8 @@ enum WearableBatteryRefreshDecision: Equatable {
 }
 
 struct WearableBatteryRefreshGate {
-  static let freshnessInterval: TimeInterval = 5 * 60
+  // Flutter drops stale charge confirmation after 60 s and polls every 15 s.
+  static let freshnessInterval: TimeInterval = 30
 
   private(set) var generation: UInt = 0
   private(set) var isInFlight = false
@@ -235,6 +236,7 @@ struct WearableBatteryRefreshGate {
     if isInFlight { return .skip }
     if !force,
       let lastUpdatedAt,
+      now >= lastUpdatedAt,
       now.timeIntervalSince(lastUpdatedAt) <= Self.freshnessInterval
     {
       return .skip

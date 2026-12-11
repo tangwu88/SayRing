@@ -867,6 +867,8 @@ class _CardioAiPanel extends StatelessWidget {
   const _CardioAiPanel({
     required this.view,
     required this.busy,
+    required this.notice,
+    required this.readingNotice,
     required this.pollPaused,
     required this.onRefresh,
     required this.onGenerate,
@@ -874,7 +876,8 @@ class _CardioAiPanel extends StatelessWidget {
   });
 
   final CardioView view;
-  final bool busy, pollPaused;
+  final PublishedHealthAiNotice? notice;
+  final bool busy, readingNotice, pollPaused;
   final VoidCallback onRefresh, onGenerate, onWithdraw;
 
   @override
@@ -891,23 +894,28 @@ class _CardioAiPanel extends StatelessWidget {
     final ready = report?.ready == true;
     final running = !view.stale && report?.running == true;
     final blocks = view.blocks;
+    final firstUse = view.canGenerateAfterPermission;
+    final disclosure = firstUse ? notice : null;
     final canWithdraw =
         !blocks.contains('consent') && (!blocks.contains('service') || ready);
-    final status = switch (blocks) {
-      _ when blocks.contains('consent') || blocks.contains('service') =>
-        ringText(context, '在线分析暂不可用', 'Online analysis unavailable'),
-      _ when blocks.contains('credits') => ringText(
-        context,
-        '分析次数已用完',
-        'No analysis credits left',
-      ),
-      _ when blocks.contains('data') => ringText(
-        context,
-        '需 3 天记录或完成风险评估',
-        'Add 3 days of records or complete the assessment',
-      ),
-      _ => ringText(context, '暂无分析', 'No analysis yet'),
-    };
+    final unavailable = [
+      if (firstUse && notice == null && !readingNotice)
+        ringText(
+          context,
+          '数据使用说明暂不可用，请刷新后重试',
+          'The data use notice is unavailable. Refresh to try again.',
+        ),
+      if (blocks.contains('credits'))
+        ringText(context, '可用分析次数为 0', 'No analysis credits left'),
+      if (blocks.contains('data'))
+        ringText(
+          context,
+          '需 3 天记录或完成风险评估',
+          'Add 3 days of records or complete the assessment',
+        ),
+      if (blocks.contains('service'))
+        ringText(context, '在线分析服务暂不可用', 'Online analysis unavailable'),
+    ];
     final details = [
       for (final row in ringRows(body['insights']))
         if (row['text'] case final String insight
@@ -980,13 +988,31 @@ class _CardioAiPanel extends StatelessWidget {
                 'Analysis failed. Credit returned.',
               ),
             ),
-          if (view.canGenerate && (!ready || view.stale)) ...[
+          if ((view.canGenerate || disclosure != null) &&
+              (!ready || view.stale)) ...[
             const SizedBox(height: 8),
+            if (disclosure != null) ...[
+              Text(
+                ringText(
+                  context,
+                  '通义千问（Qwen）将收到同期健康摘要及本次风险评估所用的相关因素，如年龄、BMI、吸烟、糖尿病和降压药使用情况。',
+                  'Qwen receives health trends and the relevant factors in your assessment, such as age, BMI, smoking, diabetes, and blood pressure medication use.',
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              HealthAiNoticeDetails(notice: disclosure),
+            ],
             FilledButton.tonalIcon(
               onPressed: busy ? null : onGenerate,
               icon: const Icon(Icons.auto_awesome_rounded),
               label: Text(
-                ringText(context, '生成分析 · 1 次', 'Generate · 1 credit'),
+                disclosure == null
+                    ? ringText(context, '生成分析 · 1 次', 'Generate · 1 credit')
+                    : ringText(
+                        context,
+                        '同意并生成 · 1 次',
+                        'Agree and generate · 1 credit',
+                      ),
               ),
             ),
             Text(
@@ -996,8 +1022,13 @@ class _CardioAiPanel extends StatelessWidget {
                 '${view.credits} credits left',
               ),
             ),
-          ] else if (!ready || view.stale)
-            Text(status),
+          ] else if (firstUse && readingNotice)
+            const LinearProgressIndicator()
+          else if (!ready || view.stale)
+            if (unavailable.isEmpty)
+              Text(ringText(context, '暂无分析', 'No analysis yet'))
+            else
+              for (final reason in unavailable) Text(reason),
         ],
         if (ready && details.isNotEmpty)
           ExpansionTile(

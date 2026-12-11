@@ -162,6 +162,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the device card labels only a fresh charging report', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final controller = _controller(
+      battery: DeviceBatteryInfo(
+        value: 62,
+        scale: 100,
+        isPercent: true,
+        chargeState: DeviceBatteryChargeState.charging,
+        updatedAt: now,
+        chargingUpdatedAt: now,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await _pump(tester, DevicePage(controller: controller));
+    expect(find.byKey(const Key('device-battery-charging')), findsOneWidget);
+    expect(find.byIcon(Icons.bolt_rounded), findsOneWidget);
+    controller.connectedDevice = DeviceInfo(
+      id: _ringId,
+      name: 'R12',
+      battery: DeviceBatteryInfo(
+        value: 62,
+        scale: 100,
+        isPercent: true,
+        chargeState: DeviceBatteryChargeState.charging,
+        updatedAt: now,
+        chargingUpdatedAt: now.subtract(const Duration(minutes: 2)),
+      ),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _pump(tester, DevicePage(controller: controller));
+    expect(find.byKey(const Key('device-battery-charging')), findsNothing);
+  });
+
   for (final width in [320.0, 390.0]) {
     testWidgets('device controls remain reachable at $width and 200% text', (
       tester,

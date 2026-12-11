@@ -190,6 +190,14 @@ static inline NSString *CoolWearHistoryReadStatus(CoolWearHistoryBatch *batch, B
     return status;
 }
 
+static inline BOOL CoolWearHistoryStatusesAreTerminal(NSDictionary<NSString *, NSString *> *statuses) {
+    if (!statuses.count) return NO;
+    for (NSString *status in statuses.allValues) {
+        if (![status isEqual:@"complete"] && ![status isEqual:@"no_data"]) return NO;
+    }
+    return YES;
+}
+
 static inline NSDictionary *CoolWearHistoryValues(NSInteger type, NSDictionary *sample) {
     if (type == 61) return CoolWearRriHrvValues(sample);
     if (type == 47) return CoolWearSkinTemperatureValues(sample);

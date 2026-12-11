@@ -1,5 +1,7 @@
 # 修改与测试记录索引
 
+- [2026-12-11 1369 同步、相机、充电和报告反馈](SAY-RING-DEVICE-FEEDBACK-1369-20261211.md)
+
 - [2026-12-11 R7 Pro 与 iOS 1368 空历史回包](SAY-RING-R7PRO-IOS-HISTORY-20261211.md)
 
 - [2026-12-11 R7 Ultra 睡眠回包与 iOS 1367 真机复测](SAY-RING-R7-ULTRA-IOS-SLEEP-20261210.md#12-月-11-日晨睡眠回包与-1367-修复)

@@ -13,6 +13,7 @@ import '../services/app_controller.dart';
 import '../services/app_payment_bridge.dart';
 import 'app_theme.dart';
 import 'ai_content_gate.dart';
+import 'health_ai_notice.dart';
 import 'widgets/usage_info_button.dart';
 
 class HealthProfilePage extends StatefulWidget {
@@ -31,6 +32,8 @@ class _HealthProfilePageState extends State<HealthProfilePage>
   bool _loading = true;
   bool _working = false;
   bool _consentRequestRunning = false;
+  int _loadRequest = 0;
+  PublishedHealthAiNotice? _analysisNotice;
   String? _error;
 
   @override
@@ -55,6 +58,12 @@ class _HealthProfilePageState extends State<HealthProfilePage>
 
   Future<void> _load({bool quiet = false}) async {
     if (widget.controller.hideAiContent) return;
+    final request = ++_loadRequest;
+    final owner = widget.controller.ringExperienceOwner;
+    bool active() =>
+        mounted &&
+        request == _loadRequest &&
+        widget.controller.ringExperienceOwner == owner;
     if (!quiet) {
       setState(() {
         _loading = true;
@@ -63,16 +72,35 @@ class _HealthProfilePageState extends State<HealthProfilePage>
     }
     try {
       final dashboard = await widget.controller.loadHealthReportDashboard();
-      if (!mounted) return;
+      if (!active()) return;
       setState(() {
         _dashboard = dashboard;
+        _analysisNotice = null;
         _loading = false;
         _error = null;
       });
+      if (widget.controller.isGlobalEdition &&
+          !_hasCurrentAnalysisConsent &&
+          dashboard.eligibility.eligible &&
+          (widget.controller.healthReportPurchasesAvailable ||
+              dashboard.eligibility.availableCredits > 0)) {
+        final profile = dashboard.profile;
+        try {
+          final notice = await loadPublishedHealthAiNotice(
+            widget.controller,
+            profile.analysisConsentDocument,
+            profile.analysisConsentAvailableVersion,
+          );
+          if (active()) setState(() => _analysisNotice = notice);
+        } catch (_) {
+          // A legal document fetch never prevents viewing saved records.
+        }
+      }
     } catch (error) {
-      if (!mounted) return;
+      if (!active()) return;
       setState(() {
         _loading = false;
+        _analysisNotice = null;
         _error = widget.controller.healthReportErrorMessage(error);
       });
     }
@@ -232,8 +260,12 @@ class _HealthProfilePageState extends State<HealthProfilePage>
 
   Future<void> _generateReport() async {
     final dashboard = _dashboard;
-    if (dashboard == null || !dashboard.eligibility.eligible) return;
-    if (!_ensureAnalysisAllowed()) return;
+    if (_loading || dashboard == null || !dashboard.eligibility.eligible) {
+      return;
+    }
+    final owner = widget.controller.ringExperienceOwner;
+    final notice = _analysisNotice;
+    if (!_canGenerateAnalysis && notice == null) return;
     if (!widget.controller.isGlobalEdition &&
         dashboard.eligibility.consentRequired &&
         !await _requestAnalysisConsent()) {
@@ -241,6 +273,25 @@ class _HealthProfilePageState extends State<HealthProfilePage>
     }
     HealthReportSummary? created;
     await _run(() async {
+      if (!mounted || owner != widget.controller.ringExperienceOwner) return;
+      if (!_canGenerateAnalysis) {
+        if (notice == null || notice != _analysisNotice) return;
+        try {
+          await widget.controller.setHealthAnalysisConsent(
+            true,
+            version: notice.version,
+          );
+        } finally {
+          if (mounted && owner == widget.controller.ringExperienceOwner) {
+            await _load(quiet: true);
+          }
+        }
+        if (!mounted ||
+            owner != widget.controller.ringExperienceOwner ||
+            !_hasCurrentAnalysisConsent) {
+          return;
+        }
+      }
       final report = await widget.controller.createHealthReport();
       created = report;
       if (!mounted) return;
@@ -516,7 +567,9 @@ class _HealthProfilePageState extends State<HealthProfilePage>
                   _EligibilityCard(
                     eligibility: dashboard.eligibility,
                     working: _working,
-                    analysisAvailable: _canGenerateAnalysis,
+                    analysisAvailable:
+                        _canGenerateAnalysis || _analysisNotice != null,
+                    notice: _analysisNotice,
                     purchasesAvailable:
                         widget.controller.healthReportPurchasesAvailable,
                     onGenerate: _generateReport,
@@ -975,6 +1028,7 @@ class _EligibilityCard extends StatelessWidget {
     required this.eligibility,
     required this.working,
     required this.analysisAvailable,
+    this.notice,
     required this.purchasesAvailable,
     required this.onGenerate,
   });
@@ -982,6 +1036,7 @@ class _EligibilityCard extends StatelessWidget {
   final HealthReportEligibility eligibility;
   final bool working;
   final bool analysisAvailable;
+  final PublishedHealthAiNotice? notice;
   final bool purchasesAvailable;
   final VoidCallback onGenerate;
 
@@ -1039,12 +1094,21 @@ class _EligibilityCard extends StatelessWidget {
           ] else if (purchasesAvailable ||
               eligibility.availableCredits > 0) ...[
             const SizedBox(height: 14),
+            if (notice case final disclosure?)
+              HealthAiNoticeDetails(
+                notice: disclosure,
+                initiallyExpanded: true,
+              ),
             FilledButton.icon(
               key: const Key('health-report-generate'),
               onPressed: working || !analysisAvailable ? null : onGenerate,
               icon: const Icon(Icons.auto_awesome_rounded),
               label: Text(
-                eligibility.availableCredits > 0
+                notice != null
+                    ? (Localizations.localeOf(context).languageCode == 'zh'
+                          ? '同意并生成报告'
+                          : 'Agree and generate report')
+                    : eligibility.availableCredits > 0
                     ? uiCopy(context, "使用1次权益生成报告")
                     : eligibility.consentRequired
                     ? uiCopy(context, "阅读说明并生成报告")
@@ -1058,7 +1122,9 @@ class _EligibilityCard extends StatelessWidget {
             const SizedBox(height: 10),
             const Text('暂无可用分析次数'),
           ],
-          if (!analysisAvailable) ...[
+          if (!analysisAvailable &&
+              eligibility.eligible &&
+              (purchasesAvailable || eligibility.availableCredits > 0)) ...[
             const SizedBox(height: 10),
             Text(context.l10n.analysisConsentUnavailable),
           ],

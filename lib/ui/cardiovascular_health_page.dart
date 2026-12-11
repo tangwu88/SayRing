@@ -15,6 +15,7 @@ import '../services/health_analysis.dart';
 import 'app_theme.dart';
 import 'cardiovascular_trends_page.dart';
 import 'global_code_login_page.dart';
+import 'health_ai_notice.dart';
 import 'ring_share_page.dart';
 
 part 'cardiovascular_health_panels.dart';
@@ -303,6 +304,8 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
   int _days = 7, _request = 0, _pollAttempts = 0;
   bool _loading = true, _busy = false, _sharing = false, _offline = false;
   bool _pollPaused = false, _profileIncomplete = false;
+  bool _readingAnalysisNotice = false;
+  PublishedHealthAiNotice? _analysisNotice;
   Timer? _timer;
   String? _jobDigest, _jobKey, _shareToken;
   (String, int, CardioSelection, String?, String)? _shareRetryKey;
@@ -362,11 +365,16 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
         _profileIncomplete = false;
         _loading = false;
         _pollPaused = false;
+        _analysisNotice = null;
+        _readingAnalysisNotice =
+            result.canGenerateAfterPermission &&
+            (result.report == null || result.report!.failed || result.stale);
       });
       _pollAttempts = 0;
       if (!result.stale && result.report?.running == true) {
         _poll(result.report!);
       }
+      if (_readingAnalysisNotice) await _loadAnalysisNotice(request);
     } catch (error) {
       if (!_active || request != _request) return;
       setState(() {
@@ -375,6 +383,27 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
             error is ApiException && error.code == 'screen_profile_incomplete';
         _offline = !_profileIncomplete;
         _view = null;
+      });
+    }
+  }
+
+  Future<void> _loadAnalysisNotice(int request) async {
+    PublishedHealthAiNotice? notice;
+    try {
+      final consent = await _controller.cardiovascularRequest('GET', 'consent');
+      if (!_active || request != _request) return;
+      notice = await loadPublishedHealthAiNotice(
+        _controller,
+        consent['document'],
+        consent['availableVersion'],
+      );
+    } catch (_) {
+      // Measurements and server eligibility remain available independently.
+    }
+    if (_active && request == _request) {
+      setState(() {
+        _analysisNotice = notice;
+        _readingAnalysisNotice = false;
       });
     }
   }
@@ -414,7 +443,15 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
       await action();
     } on ApiException catch (error) {
       if (!mounted || !_active) return;
-      if (error.statusCode == 409) {
+      if (error.code == 'analysis_unavailable' ||
+          error.code == 'consent_required' ||
+          error.code == 'consent_outdated' ||
+          error.code == 'analysis_consent_unavailable') {
+        // Eligibility can change after the page was loaded. Refresh the actual
+        // reasons and balance without asking the server to create another job.
+        await _load();
+      } else if (error.code == 'data_changed' ||
+          error.code == 'request_key_conflict') {
         _toast(
           ringText(
             context,
@@ -442,26 +479,64 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
   }
 
   Future<void> _generate(CardioView view) => _run(() async {
-    if (!view.canGenerate ||
-        _loading ||
+    if (_loading ||
+        !identical(view, _view) ||
         (!view.stale && view.report?.running == true)) {
       return;
+    }
+    if (!view.canGenerate) {
+      final notice = _analysisNotice;
+      if (!view.canGenerateAfterPermission || notice == null) return;
+      try {
+        await _controller.cardiovascularRequest(
+          'POST',
+          'consent',
+          data: {'granted': true, 'version': notice.version},
+        );
+      } finally {
+        // If the grant was saved but the response was lost, a later tap must
+        // reuse it. Re-granting changes the server's report consent snapshot.
+        if (_active) await _load();
+      }
+      final updated = _view;
+      if (!mounted || !_active || updated?.canGenerate != true) return;
+      if (updated!.digest != view.digest) {
+        _toast(
+          ringText(
+            context,
+            '报告资料已更新，请查看后重试',
+            'The report inputs changed. Review them and try again.',
+          ),
+        );
+        return;
+      }
+      if (!updated.stale &&
+          (updated.report?.running == true || updated.report?.ready == true)) {
+        return;
+      }
     }
     if (_jobDigest != view.digest) {
       _jobDigest = view.digest;
       _jobKey = const Uuid().v4();
     }
-    await _controller.cardiovascularRequest(
-      'POST',
-      'reports',
-      data: {
-        ...cardioPeriodInput(_days, _selection, cancerHistory: _cancerHistory),
-        'inputDigest': view.digest,
-        'requestKey': _jobKey,
-      },
-    );
-    _jobDigest = null;
-    if (_active) await _load();
+    try {
+      await _controller.cardiovascularRequest(
+        'POST',
+        'reports',
+        data: {
+          ...cardioPeriodInput(
+            _days,
+            _selection,
+            cancerHistory: _cancerHistory,
+          ),
+          'inputDigest': view.digest,
+          'requestKey': _jobKey,
+        },
+      );
+      _jobDigest = null;
+    } finally {
+      if (_active) await _load();
+    }
   });
 
   Future<void> _withdrawAnalysisConsent() => _run(() async {
@@ -648,6 +723,8 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
             _CardioAiPanel(
               view: view,
               busy: tapLocked,
+              notice: _analysisNotice,
+              readingNotice: _readingAnalysisNotice,
               pollPaused: _pollPaused,
               onRefresh: _load,
               onGenerate: () => _generate(view),

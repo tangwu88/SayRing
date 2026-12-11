@@ -154,12 +154,18 @@ class DevicePage extends StatelessWidget {
                                       !controller.isRingInitializationPending
                               ? null
                               : () async {
+                                  final owner = controller.homeHealthCardOwner;
                                   final succeeded = await controller
                                       .syncDeviceData();
                                   if (!context.mounted ||
+                                      owner != controller.homeHealthCardOwner ||
+                                      controller.connectedDevice?.id !=
+                                          connected.id ||
                                       controller.isDeviceHistorySyncing ||
                                       controller.isDeviceSyncPreparing ||
-                                      controller.syncStatus.isEmpty) {
+                                      controller.syncStatus.isEmpty ||
+                                      (!succeeded &&
+                                          controller.errorMessage == null)) {
                                     return;
                                   }
                                   final watch = connected.isWatch;
@@ -836,9 +842,25 @@ class _BatteryBadge extends StatelessWidget {
           spacing: 12,
           runSpacing: 8,
           children: [
-            Text(
-              uiCopy(context, "设备电量"),
-              style: const TextStyle(color: SaydianColors.muted, fontSize: 14),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(
+                  uiCopy(context, "设备电量"),
+                  style: const TextStyle(
+                    color: SaydianColors.muted,
+                    fontSize: 14,
+                  ),
+                ),
+                if (charging)
+                  Text(
+                    uiCopy(context, DeviceBatteryChargeState.charging.label),
+                    key: const Key('device-battery-charging'),
+                    style: TextStyle(color: color, fontWeight: FontWeight.w700),
+                  ),
+              ],
             ),
             Row(
               mainAxisSize: MainAxisSize.min,

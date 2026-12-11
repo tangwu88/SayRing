@@ -185,7 +185,7 @@ test('installation-wide recovery and raw health logging are not imported', () =>
 test('empty iOS history data requires a validated reply to an acknowledged current read', () => {
   const readFrame = bridge.slice(bridge.indexOf('- (void)observeHistoryReadFrame:'), bridge.indexOf('- (void)initializeSDK'));
   assert.match(readFrame, /connection != self\.connectionGeneration \|\| self\.syncHistoryEvidence != evidence/);
-  assert.match(readFrame, /!self\.pendingSync \|\| !\[self isResolved\] \|\| !\[self\.requiredSyncTypes containsObject:type\]/);
+  assert.match(readFrame, /!self\.pendingSync \|\| !\[self isResolved\] \|\|\s*\(!currentActivity && !\[self\.requiredSyncTypes containsObject:type\]\)/);
   assert.match(readFrame, /SRActivitySleepMetricAllowed\(metric\)/);
   assert.match(readFrame, /command == K6_CMD_TYPE_ACK && payloadLength == 1/);
   assert.match(readFrame, /command == K6_CMD_TYPE_SEND && payloadLength == 0/);
@@ -205,7 +205,7 @@ test('mixed data is never converted into fake history completion', () => {
   const history = bridge.slice(bridge.indexOf('NSString *historyKey'), bridge.indexOf('if (type.integerValue == DATA_TYPE_REAL_HRV_METRICS)'));
   assert.doesNotMatch(history, /\[self finishSync\]/);
   assert.match(bridge, /25 \* NSEC_PER_SEC/);
-  assert.match(bridge, /\[weakSelf finalizeSleepHistory\];\s*\[weakSelf publishSyncReception\];\s*\[weakSelf finishSync\]/);
+  assert.match(bridge, /- \(void\)completeHistoryRead \{\s*\[self finalizeSleepHistory\];\s*\[self publishSyncReception\];\s*\[self finishSync\]/);
   assert.match(bridge, /type.integerValue == 6 \? @\[\] : batch.rows.allValues/);
   assert.match(bridge, /if \(!\[metric isEqual:@"sleep"\]\)/);
   const sleep = bridge.slice(bridge.indexOf('- (void)finalizeSleepHistory'), bridge.indexOf('- (void)readBattery'));

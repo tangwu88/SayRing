@@ -121,6 +121,11 @@ class CardioView {
   bool get stale => report != null && report!.digest != digest;
   bool get canGenerate => availability['canGenerate'] == true;
   int get credits => availability['credits'] as int? ?? 0;
+  bool get canGenerateAfterPermission =>
+      !canGenerate &&
+      credits > 0 &&
+      blocks.difference({'consent'}).isEmpty &&
+      blocks.contains('consent');
   Set<String> get blocks {
     if (availability['blocks'] case final List<Object?> values) {
       return values.whereType<String>().toSet();

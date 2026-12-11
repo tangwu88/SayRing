@@ -25,6 +25,9 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
   bool _finding = false;
   Timer? _findResetTimer;
   CameraController? _camera;
+  Map<CameraLensDirection, CameraDescription> _cameraLenses = const {};
+  CameraLensDirection _preferredCameraDirection = CameraLensDirection.back;
+  Future<bool>? _cameraLensSwitch;
   XFile? _lastPhoto;
   String? _cameraMessage;
   bool _takingPhoto = false;
@@ -137,7 +140,13 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
     }
     _cameraRemoteRequested = false;
     _cameraRemoteStarted = false;
-    unawaited(camera?.dispose());
+    if (camera != null) {
+      final lensSwitch = _cameraLensSwitch;
+      unawaited(() async {
+        await lensSwitch;
+        await camera.dispose();
+      }());
+    }
     super.dispose();
   }
 
@@ -464,10 +473,14 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
         }
         return;
       }
-      final selected = cameras.firstWhere(
-        (camera) => camera.lensDirection == CameraLensDirection.back,
-        orElse: () => cameras.first,
-      );
+      final lenses = <CameraLensDirection, CameraDescription>{};
+      for (final lens in cameras) {
+        lenses.putIfAbsent(lens.lensDirection, () => lens);
+      }
+      final selected =
+          lenses[_preferredCameraDirection] ??
+          lenses[CameraLensDirection.back] ??
+          cameras.first;
       final controller = CameraController(
         selected,
         ResolutionPreset.high,
@@ -481,6 +494,8 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
         return;
       }
       _camera = controller;
+      _cameraLenses = lenses;
+      _preferredCameraDirection = selected.lensDirection;
       controller.addListener(_handleCameraState);
       _handleCameraState();
       if (controller.value.hasError) return;
@@ -516,6 +531,58 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
       }
     } finally {
       if (generation == _cameraGeneration) _cameraInitializing = false;
+    }
+  }
+
+  CameraDescription? _otherCamera(CameraController camera) =>
+      _cameraLenses[camera.description.lensDirection ==
+              CameraLensDirection.front
+          ? CameraLensDirection.back
+          : CameraLensDirection.front];
+
+  Future<void> _switchCamera() async {
+    final camera = _camera;
+    if (camera == null ||
+        _takingPhoto ||
+        _cameraInitializing ||
+        _cameraSuspending ||
+        _cameraLensSwitch != null) {
+      return;
+    }
+    final next = _otherCamera(camera);
+    if (next == null) return;
+    final generation = _cameraGeneration;
+    final owner = _currentFeatureContext;
+    _cameraShutterGate.disarm(
+      currentSequence: widget.controller.cameraShutterSequence,
+    );
+    final lensSwitch = () async {
+      try {
+        await camera.setDescription(next);
+        return !camera.value.hasError;
+      } catch (_) {
+        return false;
+      }
+    }();
+    setState(() => _cameraLensSwitch = lensSwitch);
+    final switched = await lensSwitch;
+    if (identical(_cameraLensSwitch, lensSwitch)) _cameraLensSwitch = null;
+    if (!mounted ||
+        generation != _cameraGeneration ||
+        owner != _currentFeatureContext ||
+        !identical(_camera, camera)) {
+      return;
+    }
+    if (!switched) {
+      await _suspendCamera(message: uiCopy(context, "摄像头切换失败，请重试"));
+      return;
+    }
+    setState(() => _preferredCameraDirection = next.lensDirection);
+    if (_cameraRemoteStarted) {
+      _cameraShutterGate.arm(
+        now: DateTime.now(),
+        currentSequence: widget.controller.cameraShutterSequence,
+      );
     }
   }
 
@@ -608,6 +675,7 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
     final generation = ++_cameraGeneration;
     _cameraInitializing = false;
     final camera = _camera;
+    final lensSwitch = _cameraLensSwitch;
     final shouldStopRemote = _cameraRemoteRequested;
     _camera = null;
     _cameraRemoteRequested = false;
@@ -624,6 +692,7 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
       if (shouldStopRemote) {
         await _stopCameraRemoteIgnoringErrors();
       }
+      await lensSwitch;
       await camera?.dispose();
     } finally {
       _cameraSuspending = false;
@@ -680,7 +749,12 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
 
   void _handleCameraState() {
     final camera = _camera;
-    if (!mounted || camera == null || !camera.value.hasError) return;
+    if (!mounted ||
+        camera == null ||
+        _cameraLensSwitch != null ||
+        !camera.value.hasError) {
+      return;
+    }
     final description = camera.value.errorDescription?.trim() ?? '';
     final message = description.toLowerCase().contains('disabled')
         ? uiCopy(context, "相机已被系统策略停用，请在系统设置中开启相机后重试")
@@ -710,6 +784,7 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
     if (camera == null ||
         !camera.value.isInitialized ||
         camera.value.hasError ||
+        _cameraLensSwitch != null ||
         _takingPhoto) {
       return;
     }
@@ -1557,7 +1632,11 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
             .camera]?['requiresReconnect'] ==
         true;
     final ready =
-        camera != null && camera.value.isInitialized && !camera.value.hasError;
+        camera != null &&
+        _cameraLensSwitch == null &&
+        camera.value.isInitialized &&
+        !camera.value.hasError;
+    final other = camera == null ? null : _otherCamera(camera);
     return RingCameraPanel(
       preview: ready
           ? Center(
@@ -1567,7 +1646,7 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
               ),
             )
           : Center(
-              child: _cameraInitializing
+              child: _cameraInitializing || _cameraLensSwitch != null
                   ? const CircularProgressIndicator(color: Colors.white)
                   : const Icon(
                       Icons.camera_alt_outlined,
@@ -1576,11 +1655,20 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
                     ),
             ),
       message: _cameraMessage ?? uiCopy(context, "正在打开相机"),
-      remoteReady: _cameraRemoteStarted,
+      remoteReady: ready && _cameraRemoteStarted,
       takingPhoto: _takingPhoto,
       saved: _photoSaved,
       cameraSettingsRequired: _cameraPermissionPermanentlyDenied,
       onCapture: ready && !_takingPhoto ? _takePhoto : null,
+      onSwitchCamera:
+          ready && !_cameraInitializing && !_takingPhoto && other != null
+          ? _switchCamera
+          : null,
+      switchCameraLabel: switch (other?.lensDirection) {
+        CameraLensDirection.front => uiCopy(context, "切换前置摄像头"),
+        CameraLensDirection.back => uiCopy(context, "切换后置摄像头"),
+        _ => null,
+      },
       onRetrySave: _lastPhoto != null && !_photoSaved ? _retryPhotoSave : null,
       onPhotoSettings: _galleryPermissionDenied ? openAppSettings : null,
       onReconnect: requiresReconnect && !widget.controller.isDeviceReconnecting
@@ -1594,6 +1682,7 @@ class _DeviceFeaturePageState extends State<DeviceFeaturePage>
           _cameraMessage != null &&
               (!ready || !_cameraRemoteStarted) &&
               !_cameraInitializing &&
+              _cameraLensSwitch == null &&
               _cameraReadRetryTimer == null &&
               !widget.controller.deviceFeatureBusy.contains(
                 DeviceFeature.camera,

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -72,6 +73,32 @@ Widget host(AppController app, {double scale = 1}) => MaterialApp(
 );
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'iOS CoolWear displays saved workouts without an unsupported SDK read',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final f = await fixture();
+      await f.app.refreshSportRecords();
+      expect(f.sdk.reads, 0);
+      expect(f.app.sportHistoryReadStatus, SportHistoryReadStatus.idle);
+      expect(f.app.sportRecords.single.id, record().id);
+    },
+  );
+
+  test(
+    'confirmed unsupported workout history keeps the local list usable',
+    () async {
+      final f = await fixture();
+      f.sdk.read = () async =>
+          throw PlatformException(code: 'SPORT_UNSUPPORTED');
+      await f.app.refreshSportRecords();
+      expect(f.sdk.reads, 1);
+      expect(f.app.sportHistoryReadStatus, SportHistoryReadStatus.idle);
+      expect(f.app.sportRecords.single.id, record().id);
+    },
+  );
 
   test(
     'background timeout is incomplete, preserves records and unrelated global errors',

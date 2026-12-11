@@ -698,8 +698,9 @@ void main() {
       await scan;
 
       expect(await controller.syncDeviceData(), isFalse);
-      expect(controller.syncStatus, contains('已更新 1 条'));
-      expect(controller.errorMessage, contains('同步未完成'));
+      expect(controller.syncStatus, isEmpty);
+      expect(controller.errorMessage, isNull);
+      expect(controller.deviceHistoryNeedsRetry, isTrue);
       expect((await store.recent()).single.id, record.id);
       expect((await store.pending()).single.id, record.id);
     },
@@ -812,15 +813,19 @@ void main() {
         expect(rows.any((r) => r.id == saved.id), isTrue);
         if (response == 'current') {
           expect(rows.any((r) => r.id == current.id), isTrue);
-          expect(controller.syncStatus, '活动已更新，历史同步未完成');
+          expect(controller.syncStatus, isEmpty);
           expect(controller.deviceHistoryNeedsRetry, isTrue);
-          expect(controller.errorMessage, contains('历史同步未完成'));
+          expect(controller.errorMessage, isNull);
         } else if (response == 'no_data') {
           expect(controller.syncStatus, isEmpty);
           expect(controller.errorMessage, isNull);
-        } else {
+        } else if (response == 'timeout') {
           expect(controller.syncStatus, isNotEmpty);
           expect(controller.errorMessage, isNotNull);
+        } else {
+          expect(controller.deviceHistoryNeedsRetry, isTrue);
+          expect(controller.syncStatus, isEmpty);
+          expect(controller.errorMessage, isNull);
         }
       },
     );
@@ -1058,6 +1063,9 @@ void main() {
     await controller.connectDevice(ring);
     await scan;
 
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.errorMessage, isNull);
+    expect(controller.deviceHistoryNeedsRetry, isTrue);
     expect(await controller.syncDeviceData(), isFalse);
     expect(await store.recent(), isEmpty);
     expect(controller.errorMessage, contains('其他设备数据'));
@@ -1811,7 +1819,9 @@ void main() {
       expect(controller.deviceState, DeviceConnectionState.ready);
       expect(controller.connectedDevice?.id, 'QA:WATCH:01');
       expect(controller.errorMessage, isNull);
-      expect(find.textContaining('设备已连接'), findsWidgets);
+      expect(controller.deviceHistoryNeedsRetry, isTrue);
+      expect(find.text('已连接'), findsWidgets);
+      expect(find.byType(SnackBar), findsNothing);
       expect(wearable.readSportCount, 0);
       expect(find.text('添加设备'), findsNothing);
 

@@ -204,6 +204,16 @@ int main(void) {
         [gap accept:@{@"curItemCount":@1,@"remainItemCount":@3,@"heartInfos":first[@"heartInfos"]} key:@"heartInfos"];
         [gap accept:last key:@"heartInfos"];
         NSCAssert([[gap status] isEqual:@"partial"], @"missing middle packet completed sync");
+        NSCAssert(CoolWearHistoryStatusesAreTerminal(@{@"steps":@"no_data", @"sleep":@"complete"}),
+                   @"verified history waited for an unrelated timeout");
+        NSCAssert(!CoolWearHistoryStatusesAreTerminal(@{@"steps":@"complete", @"sleep":@"partial"}) &&
+                  !CoolWearHistoryStatusesAreTerminal(@{@"steps":@"current", @"sleep":@"no_data"}) &&
+                  !CoolWearHistoryStatusesAreTerminal(@{}), @"unconfirmed range ended sync");
+        NSCAssert([CoolWearChargingFlag(@YES) boolValue] && [CoolWearChargingFlag(@1) boolValue] &&
+                  [CoolWearChargingFlag(@NO) isEqual:@NO] && [CoolWearChargingFlag(@0) isEqual:@0],
+                  @"vendor Boolean and numeric charge flags must be recognized");
+        NSCAssert(!CoolWearChargingFlag(@"1") && !CoolWearChargingFlag(@2) && !CoolWearChargingFlag(nil),
+                  @"unrecognized charge value became a confirmation");
         CoolWearHistoryReadEvidence *read = [CoolWearHistoryReadEvidence new];
         [read recordEmptyReply:@6];
         NSCAssert(![read hasEmptyReply:@6], @"unsolicited empty history completed a read");

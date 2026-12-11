@@ -98,8 +98,6 @@ extension RingExperienceController on AppController {
   bool get ringSharingEnabled => ringExperience && _ringCapabilities.sharing;
   bool get ringCareEnabled => ringExperience && _ringCapabilities.care;
 
-  String get ringExperienceOwner => '$homeHealthCardOwner:$_sessionGeneration';
-
   String _ringLocalKey(String owner, String section) =>
       'say-ring.v1.${sha256.convert(utf8.encode('${globalStorageNamespace(null)}:$owner'))}.$section';
 
