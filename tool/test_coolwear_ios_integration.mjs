@@ -96,7 +96,8 @@ test('mapped iOS history remains capability gated and reports per-metric status'
   const policy = read('ios/Runner/CoolWearPolicy.h');
   assert.match(policy, /@"supportsHistorySync": @\(resolved\)/);
   assert.match(bridge, /@"statuses": statuses/);
-  assert.match(bridge, /if \(metric\) \[metrics addObject:metric\]/);
+  assert.match(bridge, /\[types addObjectsFromArray:self\.syncBatches\.allKeys\]/);
+  assert.match(bridge, /CoolWearHistoryReadStatus\(batch, \[self\.syncHistoryEvidence hasEmptyReply:type\]\)/);
   assert.match(bridge, /sync == weakSelf.syncGeneration/);
   assert.match(policy, /@"manualMetrics": manual/);
   assert.match(read('lib/services/app_controller.dart'), /capabilities\?\.supportsHistorySync == false/);
@@ -156,7 +157,8 @@ test('installation-wide recovery and raw health logging are not imported', () =>
   assert.match(diagnostic, /#if DEBUG[\s\S]*NSLog\([\s\S]*#else[\s\S]*#endif/);
   assert.doesNotMatch(diagnostic, /sample\[|values\[|deviceInfo|target|UUID|timestamp|payload|record\[/);
   assert.equal((diagnostic.match(/NSLog\(/g) ?? []).length, 1);
-  const transport = bridge.match(/#if DEBUG\n[^]*?receiveOriginalDataHandler\s*=[^]*?\n#endif/)?.[0];
+  const sdkInit = bridge.slice(bridge.indexOf('- (void)initializeSDK'), bridge.indexOf('NSNotificationCenter *center ='));
+  const transport = sdkInit.match(/#if DEBUG\n[^]*?\n#endif/)?.[0];
   assert.ok(transport);
   assert.match(transport, /data.length < 10/);
   assert.deepEqual([...transport.matchAll(/header\[(\d+)\]/g)].map(match => Number(match[1])), [0, 4, 5]);
@@ -171,9 +173,26 @@ test('installation-wide recovery and raw health logging are not imported', () =>
   assert.equal(bridge.split(eraseLegacyRecovery).length - 1, 1);
   const disable = bridge.slice(bridge.indexOf('- (void)disableVendorRecovery'), bridge.indexOf('- (void)initializeSDK'));
   assert.ok(disable.indexOf(eraseLegacyRecovery) < disable.indexOf('lastConnectUUId = nil'));
-  assert.doesNotMatch(bridge.replace(diagnostic, '').replace(transport, '').replace(eraseLegacyRecovery, ''), /NSLog\(|NSUserDefaults|receiveOriginalDataHandler\s*=|sendOriginalDataHandler\s*=/);
+  assert.equal((bridge.match(/receiveOriginalDataHandler\s*=/g) ?? []).length, 1);
+  assert.equal((bridge.match(/sendOriginalDataHandler\s*=/g) ?? []).length, 1);
+  assert.match(sdkInit, /observeHistoryReadFrame:data inbound:YES/);
+  assert.match(sdkInit, /observeHistoryReadFrame:data inbound:NO/);
+  assert.doesNotMatch(bridge.replace(diagnostic, '').replace(transport, '').replace(eraseLegacyRecovery, ''), /NSLog\(|NSUserDefaults/);
   assert.match(bridge, /lastConnectUUId = nil/);
   assert.match(bridge, /UUIDStr = nil/);
+});
+
+test('empty iOS history data requires a validated reply to an acknowledged current read', () => {
+  const readFrame = bridge.slice(bridge.indexOf('- (void)observeHistoryReadFrame:'), bridge.indexOf('- (void)initializeSDK'));
+  assert.match(readFrame, /connection != self\.connectionGeneration \|\| self\.syncHistoryEvidence != evidence/);
+  assert.match(readFrame, /!self\.pendingSync \|\| !\[self isResolved\] \|\| !\[self\.requiredSyncTypes containsObject:type\]/);
+  assert.match(readFrame, /SRActivitySleepMetricAllowed\(metric\)/);
+  assert.match(readFrame, /command == K6_CMD_TYPE_ACK && payloadLength == 1/);
+  assert.match(readFrame, /command == K6_CMD_TYPE_SEND && payloadLength == 0/);
+  assert.match(readFrame, /emptyData && !\[evidence hasAcknowledgedRequest:type\]/);
+  assert.match(readFrame, /acknowledgement && result == ParseAckDataSuccess/);
+  assert.match(readFrame, /emptyData && result == ParseDataSuccess/);
+  assert.doesNotMatch(readFrame, /NSLog\(|writeTo|base64|description/);
 });
 
 test('mixed data is never converted into fake history completion', () => {

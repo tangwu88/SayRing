@@ -12,11 +12,51 @@ static inline NSString *CoolWearHistoryMetric(NSInteger type) {
              @47:@"body_temperature", @61:@"hrv"}[@(type)];
 }
 
-// The iOS SDK can emit a history callback with an empty Data dictionary.
-// It supplies no batch counts or rows. Only a counted empty packet is no_data.
+// The SDK can emit an empty dictionary without batch counts. The transport
+// must separately prove that an acknowledged read returned an empty data frame.
 static inline BOOL CoolWearEmptyHistoryCallback(id data) {
     return [data isKindOfClass:NSDictionary.class] && [data count] == 0;
 }
+
+@interface CoolWearHistoryReadEvidence : NSObject
+- (void)recordRequest:(NSNumber *)type serial:(uint8_t)serial;
+- (void)recordAcknowledgement:(NSNumber *)type serial:(uint8_t)serial;
+- (BOOL)hasAcknowledgedRequest:(NSNumber *)type;
+- (void)recordEmptyReply:(NSNumber *)type;
+- (BOOL)hasEmptyReply:(NSNumber *)type;
+@end
+
+@implementation CoolWearHistoryReadEvidence {
+    NSMutableDictionary<NSNumber *, NSNumber *> *_requestSerials;
+    NSMutableSet<NSNumber *> *_acknowledgedTypes;
+    NSMutableSet<NSNumber *> *_emptyReplies;
+}
+- (instancetype)init {
+    if ((self = [super init])) {
+        _requestSerials = [NSMutableDictionary dictionary];
+        _acknowledgedTypes = [NSMutableSet set];
+        _emptyReplies = [NSMutableSet set];
+    }
+    return self;
+}
+- (void)recordRequest:(NSNumber *)type serial:(uint8_t)serial {
+    _requestSerials[type] = @(serial);
+    [_acknowledgedTypes removeObject:type];
+    [_emptyReplies removeObject:type];
+}
+- (void)recordAcknowledgement:(NSNumber *)type serial:(uint8_t)serial {
+    if ([_requestSerials[type] isEqual:@(serial)]) [_acknowledgedTypes addObject:type];
+}
+- (BOOL)hasAcknowledgedRequest:(NSNumber *)type {
+    return [_acknowledgedTypes containsObject:type];
+}
+- (void)recordEmptyReply:(NSNumber *)type {
+    if ([self hasAcknowledgedRequest:type]) [_emptyReplies addObject:type];
+}
+- (BOOL)hasEmptyReply:(NSNumber *)type {
+    return [_emptyReplies containsObject:type];
+}
+@end
 
 // 同一厂商协议的剩余数包含本包：iOS SDK 直接将前两个字节解为
 // remainItemCount，第三字节为 curItemCount（未扣减）。末包为 1/1，
@@ -142,6 +182,12 @@ static inline BOOL CoolWearEmptyHistoryCallback(id data) {
 
 static inline CoolWearHistoryBatch *CoolWearHistoryBatchForPacket(CoolWearHistoryBatch *batch) {
     return batch && !batch.settled ? batch : [CoolWearHistoryBatch new];
+}
+
+static inline NSString *CoolWearHistoryReadStatus(CoolWearHistoryBatch *batch, BOOL emptyReply) {
+    NSString *status = [batch status] ?: @"not_received";
+    if (emptyReply && [status isEqualToString:@"not_received"] && !batch.expected) return @"no_data";
+    return status;
 }
 
 static inline NSDictionary *CoolWearHistoryValues(NSInteger type, NSDictionary *sample) {

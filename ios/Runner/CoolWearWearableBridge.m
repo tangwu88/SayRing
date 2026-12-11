@@ -7,6 +7,7 @@
 #import "CoolWearReminders.h"
 #import "SayRingActivitySleepPolicy.h"
 #import <BluetoothLibrary/BluetoothLibrary.h>
+#import <BluetoothLibrary/CE_K6Protocol.h>
 #import <CommonCrypto/CommonDigest.h>
 
 static void CoolWearOnMain(dispatch_block_t block) {
@@ -86,6 +87,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *historyRecords;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, CoolWearHistoryBatch *> *syncBatches;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *syncRecords;
+@property(nonatomic, strong) CoolWearHistoryReadEvidence *syncHistoryEvidence;
 @property(nonatomic) BOOL historySnapshotDelivered;
 @property(nonatomic, copy) NSArray<NSNumber *> *requiredSyncTypes;
 @property(nonatomic) BOOL currentActivitySeen;
@@ -206,14 +208,59 @@ static void CoolWearOnMain(dispatch_block_t block) {
     // recovery is the only authority permitted to choose the exact target.
 }
 
+- (void)observeHistoryReadFrame:(NSData *)data inbound:(BOOL)inbound {
+    CoolWearHistoryReadEvidence *evidence = self.syncHistoryEvidence;
+    if (!evidence || data.length != 20) return;
+    const uint8_t *header = data.bytes;
+    if (header[0] != 0 || header[2] != 0) return;
+    K6_CMD_TYPE command = header[4] & 0x0f;
+    NSNumber *type = @(header[5]);
+    uint8_t serial = header[3];
+    NSUInteger payloadLength = header[8] | (header[9] << 8);
+    BOOL request = !inbound && command == K6_CMD_TYPE_REQUEST && payloadLength == 0;
+    BOOL acknowledgement = inbound && command == K6_CMD_TYPE_ACK && payloadLength == 1;
+    BOOL emptyData = inbound && command == K6_CMD_TYPE_SEND && payloadLength == 0;
+    if (!request && !acknowledgement && !emptyData) return;
+    NSUInteger connection = self.connectionGeneration;
+    NSData *frame = [data copy];
+    CoolWearOnMain(^{
+        if (connection != self.connectionGeneration || self.syncHistoryEvidence != evidence ||
+            !self.pendingSync || ![self isResolved] || ![self.requiredSyncTypes containsObject:type]) return;
+        NSString *metric = CoolWearHistoryMetric(type.integerValue);
+        if (!metric || !SRActivitySleepMetricAllowed(metric)) return;
+        if (request) {
+            [evidence recordRequest:type serial:serial];
+            return;
+        }
+        if (emptyData && ![evidence hasAcknowledgedRequest:type]) return;
+        // The device numbers its DATA packets independently. Match the ACK
+        // to our request serial, then verify the empty DATA for that metric.
+        CE_K6Protocol *protocol = [CE_K6Protocol new];
+        CheckReceiveType kind = [protocol checkReceiveData:@[] newData:frame];
+        CheckReceiveType expected = acknowledgement ? ReceivePackageAck : ReceiveFirstPackageAndEndPackage;
+        if (kind != expected) return;
+        id body = nil;
+        NSData *verifiedHeader = nil;
+        ParseType result = [protocol parseReceiveData:@[frame] checkType:kind result:&body header:&verifiedHeader];
+        if (acknowledgement && result == ParseAckDataSuccess) {
+            [evidence recordAcknowledgement:type serial:serial];
+        } else if (emptyData && result == ParseDataSuccess) {
+            [evidence recordEmptyReply:type];
+        }
+    });
+}
+
 - (void)initializeSDK {
     if (self.product) return;
     self.product = [CEProductK6 shareInstance];
-#if DEBUG
-    // 仅看当前 HRV 会话的帧头类别，不保存/打印原始包或健康数值。
-    // 用于区分“固件未回结果头”和“SDK 解析后没有生成有效样本”。
     __weak typeof(self) transportObserver = self;
+    self.product.sendOriginalDataHandler = ^(NSData *data) {
+        [transportObserver observeHistoryReadFrame:data inbound:NO];
+    };
     self.product.receiveOriginalDataHandler = ^(NSData *data) {
+        [transportObserver observeHistoryReadFrame:data inbound:YES];
+#if DEBUG
+        // 仅记录当前调试 HRV 会话的帧头类别。
         if (data.length < 10) return;
         const uint8_t *header = data.bytes;
         if (header[0] != 0) return; // 后续分片不包含完整类型头，不猜测其内容。
@@ -226,8 +273,8 @@ static void CoolWearOnMain(dispatch_block_t block) {
             [observer hrvDiagnostic:@"transport_rx" type:type sampleCount:0
                 reason:[NSString stringWithFormat:@"header_cmd%ld_length%lu", (long)command, (unsigned long)length]];
         });
-    };
 #endif
+    };
     [self disableVendorRecovery];
     [self.product cleanCmdQueue];
     [self.product.connect cancel];
@@ -952,21 +999,15 @@ static void CoolWearOnMain(dispatch_block_t block) {
 
 - (NSDictionary *)syncSnapshot {
     NSMutableDictionary *statuses = [NSMutableDictionary dictionary];
-    NSMutableSet *metrics = [NSMutableSet set];
-    for (NSNumber *type in self.requiredSyncTypes) {
-        NSString *metric = CoolWearHistoryMetric(type.integerValue);
-        if (metric) [metrics addObject:metric];
-    }
+    NSMutableSet<NSNumber *> *types = [NSMutableSet setWithArray:self.requiredSyncTypes ?: @[]];
     // A malformed observed batch must remain visible in the result even if
     // it cannot enable a current device capability.
-    for (NSNumber *type in self.syncBatches) {
+    [types addObjectsFromArray:self.syncBatches.allKeys];
+    for (NSNumber *type in types) {
         NSString *metric = CoolWearHistoryMetric(type.integerValue);
-        if (metric) [metrics addObject:metric];
-    }
-    for (NSString *metric in metrics) {
-        CoolWearHistoryBatch *batch = nil;
-        for (NSNumber *type in self.syncBatches) if ([CoolWearHistoryMetric(type.integerValue) isEqual:metric]) batch = self.syncBatches[type];
-        statuses[metric] = batch ? [batch status] : @"not_received";
+        if (!metric) continue;
+        CoolWearHistoryBatch *batch = self.syncBatches[type];
+        statuses[metric] = CoolWearHistoryReadStatus(batch, [self.syncHistoryEvidence hasEmptyReply:type]);
         if ([metric isEqual:@"sleep"] && batch.rows.count && CoolWearClosedSleepSummaries(batch.rows.allValues, NSDate.date).count == 0) statuses[metric] = @"partial";
     }
     if (self.freshActivityInSync) statuses[@"steps"] = CoolWearActivitySyncStatus(statuses[@"steps"], YES);
@@ -980,8 +1021,10 @@ static void CoolWearOnMain(dispatch_block_t block) {
 
 - (void)finishSync {
     FlutterResult result = self.pendingSync;
+    NSDictionary *snapshot = result ? [self syncSnapshot] : nil;
     self.pendingSync = nil;
-    if (result) result([self syncSnapshot]);
+    self.syncHistoryEvidence = nil;
+    if (result) result(snapshot);
 }
 
 - (void)publishSyncReception {
@@ -1097,6 +1140,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
     }
     if (SRActivitySleepMetricAllowed(@"hrv") && self.historyBatches[@61]) [required addObject:@61];
     self.requiredSyncTypes = required;
+    self.syncHistoryEvidence = [CoolWearHistoryReadEvidence new];
     NSMutableArray<NSNumber *> *queries = [NSMutableArray arrayWithArray:@[@9, @4]];
     [queries addObjectsFromArray:required];
     if (SRActivitySleepMetricAllowed(@"hrv") && CoolWearFlag(self.flags, @"hrvSupport") &&
@@ -1942,6 +1986,7 @@ static void CoolWearOnMain(dispatch_block_t block) {
         self.pendingMeasurement = nil;
         self.pendingDisconnect = nil;
         self.pendingSync = nil;
+        self.syncHistoryEvidence = nil;
         self.pendingBattery = nil;
         self.pendingMonitoringRead = nil;
         self.pendingMonitoringWrite = nil;
