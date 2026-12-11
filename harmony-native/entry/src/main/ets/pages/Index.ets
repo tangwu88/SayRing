@@ -6227,8 +6227,10 @@ struct Index {
         .type(ButtonType.Normal).borderRadius(12).border({ width: 1, color: OUTLINE })
         .enabled(!this.wearableBusy() && !this.wearableMeasurement.running && !this.sportActive()).onClick(() => vepWearable.syncHistory())
     }
-    this.StateCard({ title: '趋势仅作日常健康参考', detail: '单次和阶段变化可能受佩戴、运动及环境影响，不替代医疗诊断。', green: true,
-      icon: $r('sys.symbol.lock_shield') })
+    if (this.selectedWearableMetric !== 'activity') {
+      this.StateCard({ title: '趋势仅作日常健康参考', detail: '单次和阶段变化可能受佩戴、运动及环境影响，不替代医疗诊断。', green: true,
+        icon: $r('sys.symbol.lock_shield') })
+    }
   }
 
   @Builder

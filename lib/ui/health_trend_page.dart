@@ -918,21 +918,27 @@ class _HealthTrendPageState extends State<HealthTrendPage> {
             ),
           ),
       ],
-      const SizedBox(height: 8),
-      Card(
-        child: ExpansionTile(
-          key: const Key('health-trend-reference'),
-          leading: const Icon(Icons.info_outline_rounded),
-          title: Text(context.l10n.trendReferenceOnly),
-          childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          children: [
-            Text(
-              context.l10n.trendVariationSafety,
-              style: const TextStyle(color: SaydianColors.muted, height: 1.6),
-            ),
-          ],
+      if (!const {
+        HealthMetric.steps,
+        HealthMetric.distance,
+        HealthMetric.calories,
+      }.contains(widget.metric)) ...[
+        const SizedBox(height: 8),
+        Card(
+          child: ExpansionTile(
+            key: const Key('health-trend-reference'),
+            leading: const Icon(Icons.info_outline_rounded),
+            title: Text(context.l10n.trendReferenceOnly),
+            childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            children: [
+              Text(
+                context.l10n.trendVariationSafety,
+                style: const TextStyle(color: SaydianColors.muted, height: 1.6),
+              ),
+            ],
+          ),
         ),
-      ),
+      ],
     ];
   }
 
