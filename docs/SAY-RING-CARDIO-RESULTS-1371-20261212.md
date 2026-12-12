@@ -31,3 +31,9 @@
 使用 `xcodebuild -exportArchive -archivePath … -exportOptionsPlist … -exportPath … -allowProvisioningUpdates` 上传。导出方式为 `app-store-connect`，`testFlightInternalTestingOnly=true`，保留构建号 1371。北京时间 22:36:40 返回 `Upload succeeded` 和 `EXPORT SUCCEEDED`。实际上传 IPA 为 40,691,559 字节，SHA-256 为 `8f6264b72844d5cbb17259a76cf2622bd99e5306024b76ec3c8df822f844243e`，发行签名和归档 UUID 校验通过。15 个第三方框架缺少 dSYM，相关崩溃栈的符号化可能不完整。
 
 上传后网页会话显示另一支团队，原团队的处理状态与「Say Ring 真机验证」组的安装资格待核。中英文测试说明已准备。归档、校验与上传回执保存在本机 `build/ios-testflight-1371-20261212`。
+
+## TestFlight 内部测试确认
+
+北京时间 12 月 12 日 22:51，在 Chrome 的 Mpcms Beijing 团队查看 Say Ring（App ID `6816549943`）。Apple 已处理 1.0.19（1371），初始状态为「缺少出口合规证明」。对照 1370 的发行配置、加密元数据、依赖锁文件和嵌入框架，按标准加密类别填报。Apple 控制台当时显示法国「未供应」，供应地区选择中法国未勾选，因此法国分发选「否」。公开商店的法国链接跳回中国区，最终以控制台的地区列表和现行选择为准。合规弹窗的可见「保存」控件操作后，缺少合规状态解除。
+
+简体中文和英语（美国）的测试说明均已保存。手动添加原「Say Ring 真机验证」内部组并打开组内构建列表复核，1371 显示「正在测试」，组内 4 位测试员，页面显示 90 天后过期。此记录验证了安装资格，真机安装和健康 AI 回包另行实测。[1371 构建](https://appstoreconnect.apple.com/teams/69a6de89-863e-47e3-e053-5b8c7c11a4d1/apps/6816549943/testflight/ios/8a3b5ce3-40df-4736-a285-9cdd8435963b) · [内部组构建列表](https://appstoreconnect.apple.com/teams/69a6de89-863e-47e3-e053-5b8c7c11a4d1/apps/6816549943/testflight/groups/d46bbf49-2fc9-44f6-a313-b018f88b37dc/builds)
