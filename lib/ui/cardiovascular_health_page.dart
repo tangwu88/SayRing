@@ -304,8 +304,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
   int _days = 7, _request = 0, _pollAttempts = 0;
   bool _loading = true, _busy = false, _sharing = false, _offline = false;
   bool _pollPaused = false, _profileIncomplete = false;
-  bool _readingAnalysisNotice = false;
-  PublishedHealthAiNotice? _analysisNotice;
+  bool _analyzing = false;
   Timer? _timer;
   String? _jobDigest, _jobKey, _shareToken;
   (String, int, CardioSelection, String?, String)? _shareRetryKey;
@@ -365,16 +364,11 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
         _profileIncomplete = false;
         _loading = false;
         _pollPaused = false;
-        _analysisNotice = null;
-        _readingAnalysisNotice =
-            result.canGenerateAfterPermission &&
-            (result.report == null || result.report!.failed || result.stale);
       });
       _pollAttempts = 0;
       if (!result.stale && result.report?.running == true) {
         _poll(result.report!);
       }
-      if (_readingAnalysisNotice) await _loadAnalysisNotice(request);
     } catch (error) {
       if (!_active || request != _request) return;
       setState(() {
@@ -383,27 +377,6 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
             error is ApiException && error.code == 'screen_profile_incomplete';
         _offline = !_profileIncomplete;
         _view = null;
-      });
-    }
-  }
-
-  Future<void> _loadAnalysisNotice(int request) async {
-    PublishedHealthAiNotice? notice;
-    try {
-      final consent = await _controller.cardiovascularRequest('GET', 'consent');
-      if (!_active || request != _request) return;
-      notice = await loadPublishedHealthAiNotice(
-        _controller,
-        consent['document'],
-        consent['availableVersion'],
-      );
-    } catch (_) {
-      // Measurements and server eligibility remain available independently.
-    }
-    if (_active && request == _request) {
-      setState(() {
-        _analysisNotice = notice;
-        _readingAnalysisNotice = false;
       });
     }
   }
@@ -478,15 +451,34 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _generate(CardioView view) => _run(() async {
-    if (_loading ||
-        !identical(view, _view) ||
-        (!view.stale && view.report?.running == true)) {
-      return;
-    }
-    if (!view.canGenerate) {
-      final notice = _analysisNotice;
-      if (!view.canGenerateAfterPermission || notice == null) return;
+  // Only a user-initiated analysis can require a grant. The member may already
+  // have granted it on another device since this report was opened.
+  Future<bool> _ensureAnalysisPermission(CardioView view) async {
+    if (view.canGenerate) return true;
+    if (!view.canGenerateAfterPermission) return false;
+    final current = await _controller.cardiovascularRequest('GET', 'consent');
+    if (!_active || !identical(_view, view)) return false;
+    if (current['granted'] == true) {
+      await _load();
+    } else {
+      final notice = await loadPublishedHealthAiNotice(
+        _controller,
+        current['document'],
+        current['availableVersion'],
+      );
+      if (!mounted || !_active || !identical(_view, view)) return false;
+      if (notice == null) {
+        _toast(
+          ringText(
+            context,
+            '暂时无法开启分析，请稍后重试',
+            'Analysis is unavailable. Try again later.',
+          ),
+        );
+        return false;
+      }
+      final grant = await _requestCardioPermission(context, notice);
+      if (grant != true || !_active || !identical(_view, view)) return false;
       try {
         await _controller.cardiovascularRequest(
           'POST',
@@ -494,27 +486,35 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
           data: {'granted': true, 'version': notice.version},
         );
       } finally {
-        // If the grant was saved but the response was lost, a later tap must
-        // reuse it. Re-granting changes the server's report consent snapshot.
+        // Re-read even if the grant response was lost. Re-granting would
+        // change the consent snapshot and invalidate the existing report.
         if (_active) await _load();
       }
-      final updated = _view;
-      if (!mounted || !_active || updated?.canGenerate != true) return;
-      if (updated!.digest != view.digest) {
-        _toast(
-          ringText(
-            context,
-            '报告资料已更新，请查看后重试',
-            'The report inputs changed. Review them and try again.',
-          ),
-        );
-        return;
-      }
-      if (!updated.stale &&
-          (updated.report?.running == true || updated.report?.ready == true)) {
-        return;
-      }
     }
+    final updated = _view;
+    if (!mounted || !_active || updated == null) return false;
+    if (updated.digest != view.digest) {
+      _toast(
+        ringText(
+          context,
+          '报告资料已更新，请查看后重试',
+          'The report inputs changed. Review them and try again.',
+        ),
+      );
+      return false;
+    }
+    return updated.canGenerate && updated.needsAnalysis;
+  }
+
+  Future<void> _generate(CardioView view) => _run(() async {
+    if (_loading ||
+        _sharing ||
+        !identical(view, _view) ||
+        !view.needsAnalysis) {
+      return;
+    }
+    if (!await _ensureAnalysisPermission(view) || !_active) return;
+    setState(() => _analyzing = true);
     if (_jobDigest != view.digest) {
       _jobDigest = view.digest;
       _jobKey = const Uuid().v4();
@@ -536,6 +536,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
       _jobDigest = null;
     } finally {
       if (_active) await _load();
+      if (_active) setState(() => _analyzing = false);
     }
   });
 
@@ -707,8 +708,7 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
               onPressure: _pickPressure,
             ),
             const SizedBox(height: 12),
-            _CardioTrendsPanel(
-              view: view,
+            _CardioPeriodSelector(
               days: _days,
               busy: tapLocked,
               onDay: (days) {
@@ -723,13 +723,13 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
             _CardioAiPanel(
               view: view,
               busy: tapLocked,
-              notice: _analysisNotice,
-              readingNotice: _readingAnalysisNotice,
+              analyzing: _analyzing,
               pollPaused: _pollPaused,
               onRefresh: _load,
               onGenerate: () => _generate(view),
               onWithdraw: _withdrawAnalysisConsent,
             ),
+            _CardioTrendsPanel(view: view),
           ] else if (_loading) ...[
             LinearProgressIndicator(
               semanticsLabel: ringText(
@@ -840,8 +840,8 @@ class _CardioBodyState extends State<_CardioBody> with WidgetsBindingObserver {
               Text(
                 ringText(
                   dialog,
-                  '目前是否已被确诊癌症？此模型面向未患心血管疾病和癌症的人群。仅用于本次评估；不清楚时不输出风险。',
-                  'Have you been diagnosed with cancer? This model is for people without cardiovascular disease or cancer. This answer is only used for this assessment; unknown eligibility does not produce an estimate.',
+                  '目前是否已被确诊癌症？仅用于本次评估。',
+                  'Have you been diagnosed with cancer? Your answer is only used for this assessment.',
                 ),
               ),
               for (final (key, zh, en) in [

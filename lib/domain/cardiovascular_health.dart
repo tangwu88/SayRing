@@ -91,6 +91,39 @@ class CardioReport {
   bool get running => status == 'QUEUED' || status == 'GENERATING';
   bool get ready => status == 'READY' && content.isNotEmpty;
   bool get failed => status == 'FAILED' || status == 'REVOKED';
+
+  // Older reports can include provider/formula descriptions in result rows.
+  // Select complete observations without rewriting any of the health claims.
+  static final _methodText = RegExp(
+    r'Framingham|弗雷明[汉翰]|千问|Qwen|模型|\b(?:AI|language|risk|statistical) models?\b',
+    caseSensitive: false,
+  );
+
+  static final _sentenceBreak = RegExp(r'(?<=[。！？])|(?<=[.!?])\s+|[\r\n]+');
+
+  ({String? summary, String? step, Set<String> more}) insights({
+    required bool useEnglish,
+  }) {
+    final body = useEnglish && english.isNotEmpty ? english : content;
+    Iterable<String> lines(String key) => ringRows(body[key])
+        .map((row) => row['text'])
+        .whereType<String>()
+        .expand(
+          (line) => _methodText.hasMatch(line)
+              ? line
+                    .split(_sentenceBreak)
+                    .where((s) => !_methodText.hasMatch(s))
+              : [line],
+        )
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty);
+    final findings = {...lines('summary'), ...lines('insights')};
+    final summary = findings.firstOrNull;
+    final suggestions = lines('suggestions').toSet()..remove(summary);
+    final step = suggestions.firstOrNull;
+    final more = {...findings, ...suggestions}..removeAll([summary, step]);
+    return (summary: summary, step: step, more: more);
+  }
 }
 
 class CardioView {
@@ -119,6 +152,7 @@ class CardioView {
   final Map<String, Object?> window, availability, share;
 
   bool get stale => report != null && report!.digest != digest;
+  bool get needsAnalysis => stale || report == null || report!.failed;
   bool get canGenerate => availability['canGenerate'] == true;
   int get credits => availability['credits'] as int? ?? 0;
   bool get canGenerateAfterPermission =>

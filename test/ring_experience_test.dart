@@ -47,17 +47,27 @@ class _SharedCardioApi extends _ConnectedRingApi {
     this.analysisBlocked = false,
     this.firstAnalysis = false,
     this.invalidAnalysisNotice = false,
+    this.alreadyAuthorized = false,
+    this.oldReport = false,
+    this.reportStatus = 'READY',
   });
   final bool young,
       belowRange,
       analysisBlocked,
       firstAnalysis,
-      invalidAnalysisNotice;
+      invalidAnalysisNotice,
+      alreadyAuthorized,
+      oldReport;
+  final String reportStatus;
+  int noticeReads = 0, permissionReads = 0;
+  bool grantElsewhere = false;
+  bool changedInputs = false;
+  Completer<void>? pendingGenerate;
   final eligibility = <String?>[];
   final periods = <String?>[];
   Map<String, Object?>? sent;
   final analysisWrites = <String>[];
-  bool _permissionGranted = false;
+  late bool _permissionGranted = alreadyAuthorized;
   bool _analysisRequested = false;
 
   static const _noticePath =
@@ -65,6 +75,7 @@ class _SharedCardioApi extends _ConnectedRingApi {
 
   @override
   Future<Map<String, Object?>> getGlobalLegalDocument(String path) async {
+    noticeReads++;
     expect(path, _noticePath);
     return {
       'documentType': 'health_ai_analysis',
@@ -90,6 +101,8 @@ class _SharedCardioApi extends _ConnectedRingApi {
       return {'id': 'cardio-share'};
     }
     if (method == 'GET' && path == 'cardiovascular/consent') {
+      permissionReads++;
+      if (grantElsewhere) _permissionGranted = true;
       if (firstAnalysis) {
         return {
           'granted': _permissionGranted,
@@ -115,6 +128,7 @@ class _SharedCardioApi extends _ConnectedRingApi {
         expect(data!['inputDigest'], 'cardio-fixture-2026-11-27');
         expect(data['requestKey'], isA<String>());
         analysisWrites.add('generate');
+        await pendingGenerate?.future;
         _analysisRequested = true;
         return {'id': 'report-fixture'};
       }
@@ -132,7 +146,7 @@ class _SharedCardioApi extends _ConnectedRingApi {
     eligibility.add(query?['cancerHistory']);
     final eligible = !young || query?['cancerHistory'] == 'false';
     final day = query?['days'] == '30' ? '2026-11-26' : '2026-11-27';
-    final digest = 'cardio-fixture-$day';
+    final digest = changedInputs ? 'new-inputs' : 'cardio-fixture-$day';
     final pressure = {
       'key': 'fixture-cuff',
       'observedAt': '${day}T09:00:00Z',
@@ -191,22 +205,31 @@ class _SharedCardioApi extends _ConnectedRingApi {
               'blocks': ['consent'],
             }
           : {'canGenerate': true, 'credits': 2, 'blocks': []},
-      if (!analysisBlocked && (!firstAnalysis || _analysisRequested))
+      if (!analysisBlocked &&
+          (!firstAnalysis || oldReport || _analysisRequested))
         'report': {
           'id': 'report-fixture',
-          'status': 'READY',
+          'status': reportStatus,
           'createdAt':
               '$day'
               'T11:00:00Z',
-          'inputDigest': digest,
+          'inputDigest': oldReport && !_analysisRequested
+              ? 'older-digest'
+              : digest,
           'risk': risk,
           'content': {
             'summary': [
-              {'text': '心率记录可供回看。'},
+              {'text': '根据美国 Framingham 模型计算。心率记录可供回看。'},
             ],
             'suggestions': [
               {'text': '继续记录。'},
             ],
+            'insights': [
+              {'text': '本次解读由千问提供。'},
+              {'text': '睡眠记录有间隔。'},
+              {'text': '心率记录可供回看。'},
+            ],
+            'limitations': ['测试模型说明，不能作为结果显示。'],
           },
           'english': {
             'summary': [
@@ -226,7 +249,11 @@ class _SharedCardioApi extends _ConnectedRingApi {
         'risk10yPercent': young ? null : .5,
         if (young) 'risk30yPercent': eligible ? 5.8751984278 : null,
         'date': day,
-        'insight': young
+        'insight':
+            young ||
+                analysisBlocked ||
+                (firstAnalysis && !_analysisRequested) ||
+                reportStatus != 'READY'
             ? null
             : {'zh': '我留意了自己的心率。', 'en': 'I tracked my heart rate.'},
       },
@@ -452,8 +479,8 @@ void main() {
           await tester.tap(find.text('否'));
           await tester.pumpAndSettle();
           expect(api.eligibility, [null, null, 'false']);
-          expect(find.text('30年长期风险评估'), findsOneWidget);
-          expect(find.text('10 年首次心血管事件风险'), findsNothing);
+          expect(find.text('未来30年首次心血管事件风险'), findsOneWidget);
+          expect(find.text('10 年首次事件风险'), findsNothing);
           expect(find.byKey(const Key('cardio-heart-age')), findsNothing);
           expect(
             tester
@@ -1488,63 +1515,258 @@ void main() {
       expect(credits, findsOneWidget);
       expect(find.text('健康 AI 数据使用说明'), findsNothing);
       expect(find.text('在线分析服务暂不可用'), findsNothing);
-      expect(find.text('生成分析 · 1 次'), findsNothing);
+      expect(find.byKey(const Key('cardio-analyze')), findsNothing);
+      expect(api.noticeReads, 0);
+      expect(api.permissionReads, 0);
+      expect(api.analysisWrites, isEmpty);
       expect(tester.takeException(), isNull);
     },
   );
 
+  Future<AppController> showCardio(
+    WidgetTester tester,
+    _SharedCardioApi api, {
+    String language = 'zh',
+    double scale = 1,
+  }) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    api.availability.complete({'sharing': false});
+    final controller =
+        AppController(
+            MemorySessionVault(),
+            api,
+            MemoryHealthStore(),
+            _DisconnectedRing(),
+          )
+          ..session = Session(
+            accessToken: 'fixture',
+            refreshToken: '',
+            expiresAt: DateTime.utc(2099),
+            memberId: 'cardio-fixture',
+            accountKey: 'global:cardio-fixture',
+            displayName: 'Synthetic',
+          );
+    addTearDown(controller.dispose);
+    await tester.binding.setSurfaceSize(Size(scale == 1 ? 390 : 320, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildSaydianTheme(),
+        locale: Locale(language),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: CardiovascularHealthPage(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return controller;
+  }
+
+  final generate = find.byKey(const Key('cardio-analyze'));
+  final grant = find.byKey(const Key('cardio-first-use-grant'));
+
   for (final staleNotice in [false, true]) {
     testWidgets(
-      'cardiovascular first use checks the published notice ($staleNotice)',
+      'cardiovascular first use fetches permission on demand ($staleNotice)',
       (tester) async {
-        FlutterSecureStorage.setMockInitialValues({});
         final api = _SharedCardioApi(
           firstAnalysis: true,
           invalidAnalysisNotice: staleNotice,
-        )..availability.complete({'sharing': false});
-        final controller =
-            AppController(
-                MemorySessionVault(),
-                api,
-                MemoryHealthStore(),
-                _DisconnectedRing(),
-              )
-              ..session = Session(
-                accessToken: 'fixture',
-                refreshToken: '',
-                expiresAt: DateTime.utc(2099),
-                memberId: 'cardio-fixture',
-                accountKey: 'global:cardio-fixture',
-                displayName: 'Synthetic',
-              );
-        addTearDown(controller.dispose);
-        await tester.pumpWidget(
-          MaterialApp(
-            locale: const Locale('zh'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: CardiovascularHealthPage(controller: controller),
-          ),
         );
+        await showCardio(tester, api);
+        expect(api.permissionReads, 0);
+        expect(api.noticeReads, 0);
+        expect(find.textContaining('千问'), findsNothing);
+        expect(find.textContaining('同意'), findsNothing);
+        expect(find.textContaining('数据使用说明'), findsNothing);
+        expect(api.analysisWrites, isEmpty);
+        await tester.tap(generate);
         await tester.pumpAndSettle();
-        final generate = find.text('同意并生成 · 1 次');
+        expect(api.noticeReads, 1);
         expect(api.analysisWrites, isEmpty);
         if (staleNotice) {
-          final pending = find.text('数据使用说明暂不可用，请刷新后重试');
-          await tester.scrollUntilVisible(pending.hitTestable(), 140);
-          expect(generate, findsNothing);
+          expect(find.text('暂时无法开启分析，请稍后重试'), findsOneWidget);
+          expect(grant, findsNothing);
         } else {
-          await tester.scrollUntilVisible(generate.hitTestable(), 140);
-          expect(find.textContaining('通义千问（Qwen）将收到'), findsOneWidget);
+          expect(grant, findsOneWidget);
+          await tester.tap(find.text('健康 AI 数据使用说明'));
+          await tester.pumpAndSettle();
+          expect(find.text('用于测试的千问健康摘要说明'), findsOneWidget);
+          await tester.tap(find.text('取消'));
+          await tester.pumpAndSettle();
+          expect(api.analysisWrites, isEmpty);
           await tester.tap(generate);
           await tester.pumpAndSettle();
+          await tester.tap(grant);
+          await tester.pumpAndSettle();
           expect(api.analysisWrites, ['permission', 'generate']);
+          expect(find.text('心率记录可供回看。'), findsOneWidget);
+          expect(find.textContaining('千问'), findsNothing);
+          expect(find.byType(BottomSheet), findsNothing);
           expect(find.byType(AlertDialog), findsNothing);
         }
         expect(tester.takeException(), isNull);
       },
     );
   }
+
+  for (final locale in ['zh', 'en']) {
+    testWidgets(
+      'cardiovascular first use allows dismissal at double text size ($locale)',
+      (tester) async {
+        final api = _SharedCardioApi(firstAnalysis: true);
+        await showCardio(tester, api, language: locale, scale: 2);
+        await tester.scrollUntilVisible(generate.hitTestable(), 140);
+        await tester.tap(generate);
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsOneWidget);
+        await tester.ensureVisible(grant);
+        await tester.pumpAndSettle();
+        expect(grant.hitTestable(), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(api.analysisWrites, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('cardiovascular account change cancels the pending grant', (
+    tester,
+  ) async {
+    final api = _SharedCardioApi(firstAnalysis: true);
+    final controller = await showCardio(tester, api);
+    await tester.tap(generate);
+    await tester.pumpAndSettle();
+    controller.session = null;
+    await tester.tap(grant);
+    await tester.pumpAndSettle();
+    expect(api.analysisWrites, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final grantElsewhere in [false, true]) {
+    testWidgets(
+      'cardiovascular authorized members generate once without regranting ($grantElsewhere)',
+      (tester) async {
+        final api =
+            _SharedCardioApi(
+                firstAnalysis: true,
+                alreadyAuthorized: !grantElsewhere,
+              )
+              ..grantElsewhere = grantElsewhere
+              ..pendingGenerate = Completer<void>();
+        await showCardio(tester, api, language: 'en');
+        expect(api.analysisWrites, isEmpty);
+        expect(find.text('Analyze · 1 credit'), findsOneWidget);
+        await tester.tap(generate);
+        await tester.tap(generate);
+        await tester.pump();
+        expect(api.analysisWrites, ['generate']);
+        expect(api.permissionReads, grantElsewhere ? 1 : 0);
+        expect(api.noticeReads, 0);
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.byType(AlertDialog), findsNothing);
+        api.pendingGenerate!.complete();
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Your heart rate records are ready to review.'),
+          findsOneWidget,
+        );
+        expect(find.text('Keep collecting your records.'), findsOneWidget);
+        expect(generate, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'cardiovascular input change after first grant stops generation',
+    (tester) async {
+      final api = _SharedCardioApi(firstAnalysis: true);
+      await showCardio(tester, api);
+      await tester.tap(generate);
+      await tester.pumpAndSettle();
+      api.changedInputs = true;
+      await tester.tap(grant);
+      await tester.pumpAndSettle();
+      expect(api.analysisWrites, ['permission']);
+      expect(find.textContaining('资料已更新'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('cardiovascular results precede charts with no process copy', (
+    tester,
+  ) async {
+    final api = _SharedCardioApi();
+    await showCardio(tester, api);
+    final summary = find.text('心率记录可供回看。');
+    expect(summary.hitTestable(), findsOneWidget);
+    expect(find.text('继续记录。').hitTestable(), findsOneWidget);
+    expect(
+      tester.getTopLeft(summary).dy,
+      lessThan(tester.getTopLeft(find.text('健康趋势')).dy),
+    );
+    expect(generate, findsNothing);
+    expect(find.textContaining('模型'), findsNothing);
+    expect(find.text('评估依据'), findsNothing);
+    await tester.tap(find.text('更多解读'));
+    await tester.pumpAndSettle();
+    expect(summary, findsOneWidget);
+    expect(find.text('睡眠记录有间隔。'), findsOneWidget);
+    expect(find.textContaining('千问'), findsNothing);
+    expect(find.textContaining('模型'), findsNothing);
+    for (final day in [30, 90, 7]) {
+      await tester.tap(find.byKey(ValueKey('cardio-days-$day')));
+      await tester.pumpAndSettle();
+      expect(summary, findsOneWidget);
+    }
+    expect(api.periods, ['7', '30', '90', '7']);
+    expect(api.analysisWrites, isEmpty);
+    expect(api.permissionReads, 0);
+    expect(api.noticeReads, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'cardiovascular old result refresh is an explicit single action',
+    (tester) async {
+      final api = _SharedCardioApi(
+        firstAnalysis: true,
+        alreadyAuthorized: true,
+        oldReport: true,
+      );
+      await showCardio(tester, api);
+      expect(find.textContaining('上次分析'), findsOneWidget);
+      expect(find.text('更新分析 · 1 次'), findsOneWidget);
+      expect(api.analysisWrites, isEmpty);
+      await tester.tap(generate);
+      await tester.pumpAndSettle();
+      expect(api.analysisWrites, ['generate']);
+      expect(api.permissionReads, 0);
+      expect(generate, findsNothing);
+      expect(find.textContaining('上次分析'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'cardiovascular failed result never shows old content as current',
+    (tester) async {
+      final api = _SharedCardioApi(reportStatus: 'FAILED');
+      await showCardio(tester, api);
+      expect(find.text('心率记录可供回看。'), findsNothing);
+      expect(find.text('分析失败，次数已退回'), findsOneWidget);
+      expect(find.text('重试 · 1 次'), findsOneWidget);
+      expect(api.analysisWrites, isEmpty);
+    },
+  );
 
   for (final (platform, language) in [
     (TargetPlatform.iOS, 'en'),
@@ -1598,37 +1820,9 @@ void main() {
         final risk = find.byKey(const Key('cardio-risk-percent'));
         await tester.scrollUntilVisible(risk.hitTestable(), 160);
         expect(tester.widget<Text>(risk).data, '0.50%');
-        final basis = find.byKey(const Key('cardio-model-disclosure'));
-        final source = find.byKey(const Key('cardio-model-source'));
-        final wearHint = find.text(
-          language == 'zh'
-              ? '为使评估更具参考价值，请连续配戴一周以上'
-              : 'For a more informative assessment, wear your device consistently for at least one week.',
-        );
-        await tester.scrollUntilVisible(basis.hitTestable(), 160);
-        expect(source, findsNothing);
-        expect(wearHint, findsNothing);
-        await tester.tap(basis);
-        await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(source.hitTestable(), 160);
-        final sourceText = find.descendant(
-          of: source,
-          matching: find.text(
-            language == 'zh'
-                ? '根据美国 Framingham 模型计算，AI 模型解读趋势'
-                : 'U.S. Framingham model for risk, AI model for trends',
-          ),
-        );
-        expect(sourceText, findsOneWidget);
-        expect(tester.widget<Text>(sourceText).style?.fontSize, 13);
-        expect(wearHint, findsOneWidget);
-        expect(tester.widget<Text>(wearHint).style?.fontSize, 13);
-        await tester.ensureVisible(basis);
-        await tester.pumpAndSettle();
-        await tester.tap(basis);
-        await tester.pumpAndSettle();
-        expect(source, findsNothing);
-        expect(wearHint, findsNothing);
+        expect(find.byKey(const Key('cardio-model-disclosure')), findsNothing);
+        expect(find.textContaining('Framingham'), findsNothing);
+        expect(find.textContaining('一周以上'), findsNothing);
         final inputs = find.byKey(const Key('cardio-assessment-inputs'));
         await tester.scrollUntilVisible(inputs.hitTestable(), 160);
         await tester.tap(inputs);
@@ -1654,12 +1848,6 @@ void main() {
         await tester.tap(days);
         await tester.pumpAndSettle();
         expect(api.periods, ['7', '30']);
-        final chart = find.byKey(const ValueKey('cardio-trend-heart_rate'));
-        await tester.scrollUntilVisible(chart.hitTestable(), 155);
-        expect(
-          find.descendant(of: chart, matching: find.text('70 bpm')),
-          findsOneWidget,
-        );
         final summary = find.text(
           language == 'zh'
               ? '心率记录可供回看。'
@@ -1688,6 +1876,12 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final chart = find.byKey(const ValueKey('cardio-trend-heart_rate'));
+        await tester.scrollUntilVisible(chart.hitTestable(), 155);
+        expect(
+          find.descendant(of: chart, matching: find.text('70 bpm')),
+          findsOneWidget,
+        );
         expect(share.hitTestable(), findsOneWidget);
         await tester.tap(share);
         await tester.pumpAndSettle();

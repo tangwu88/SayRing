@@ -537,3 +537,51 @@ Future<String?> _editCardioNote(BuildContext context, String original) {
     result: () => note,
   );
 }
+
+Future<bool?> _requestCardioPermission(
+  BuildContext context,
+  PublishedHealthAiNotice notice,
+) => showModalBottomSheet<bool>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  showDragHandle: true,
+  builder: (sheet) => SafeArea(
+    top: false,
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(22, 0, 22, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            ringText(sheet, '健康数据授权', 'Health data permission'),
+            style: Theme.of(sheet).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            ringText(
+              sheet,
+              '允许将健康摘要和评估资料（含病史、用药情况）发送至阿里千问，用于你主动发起的分析。可随时撤回。',
+              'Allow Alibaba Qwen to receive health summaries and assessment details, including medical history and medication use, for analyses you request. You can withdraw permission at any time.',
+            ),
+          ),
+          HealthAiNoticeDetails(notice: notice),
+          const SizedBox(height: 12),
+          FilledButton(
+            key: const Key('cardio-first-use-grant'),
+            onPressed: () => Navigator.pop(sheet, true),
+            child: _analysisActionLabel(
+              sheet,
+              ringText(sheet, '同意并分析', 'Allow and analyze'),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(sheet, false),
+            child: Text(ringText(sheet, '取消', 'Cancel')),
+          ),
+        ],
+      ),
+    ),
+  ),
+);
