@@ -173,11 +173,16 @@ class _GlobalShopHomePageState extends State<GlobalShopHomePage> {
             ),
           ),
         ),
-        if (!widget.controller.commerceEnabled ||
-            !_capabilities.checkoutEnabled)
+        if (!widget.controller.commerceEnabled || !_capabilities.acceptsOrders)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: GlobalShopNotice(text: context.l10n.globalShopBrowseNotice),
+            child: GlobalShopNotice(
+              text: globalShopOrderingNotice(
+                context,
+                widget.controller,
+                _capabilities,
+              ),
+            ),
           ),
         if (_categories.isNotEmpty)
           SizedBox(
@@ -376,7 +381,8 @@ class _GlobalShopProductPageState extends State<GlobalShopProductPage> {
       }
       final skus = _rows(value['skus']);
       final selected = skus.cast<Map<String, Object?>?>().firstWhere(
-        (sku) => (commerceCents(sku?['stock']) ?? 0) > 0,
+        (sku) =>
+            sku?['enabled'] != false && (commerceCents(sku?['stock']) ?? 0) > 0,
         orElse: () => skus.isEmpty ? null : skus.first,
       );
       if (mounted && generation == _loadGeneration) {
@@ -411,7 +417,18 @@ class _GlobalShopProductPageState extends State<GlobalShopProductPage> {
   }
 
   bool get _available =>
-      _selectedSku != null && (commerceCents(_selectedSku!['stock']) ?? 0) > 0;
+      _selectedSku != null &&
+      _selectedSku!['enabled'] != false &&
+      commerceId(_selectedSku!['id']).isNotEmpty &&
+      (_product?['status'] == null || _product?['status'] == 'PUBLISHED') &&
+      (commerceCents(_selectedSku!['stock']) ?? 0) >= _quantity;
+
+  bool get _canAdd =>
+      widget.controller.commerceEnabled &&
+      !_capabilities.readOnly &&
+      !_busy &&
+      _available;
+  bool get _canBuy => _canAdd && _capabilities.checkoutEnabled;
 
   List<String> get _images => _productImages(_product);
 
@@ -423,7 +440,6 @@ class _GlobalShopProductPageState extends State<GlobalShopProductPage> {
     bool current() =>
         mounted &&
         widget.controller.mallVisible &&
-        widget.controller.commerceEnabled &&
         owner == widget.controller.session?.accountKey &&
         generation == _loadGeneration &&
         identical(product, _product) &&
@@ -485,10 +501,7 @@ class _GlobalShopProductPageState extends State<GlobalShopProductPage> {
 
   Future<void> _addToCart() async {
     final sku = _selectedSku;
-    if (!widget.controller.commerceEnabled ||
-        _busy ||
-        sku == null ||
-        !_available) {
+    if (!_canAdd || sku == null) {
       return;
     }
     if (!widget.controller.isAuthenticated) {
@@ -513,31 +526,25 @@ class _GlobalShopProductPageState extends State<GlobalShopProductPage> {
   Future<void> _buyNow() async {
     final sku = _selectedSku;
     final product = _product;
-    if (!widget.controller.commerceEnabled ||
-        sku == null ||
-        product == null ||
-        !_available) {
+    if (!_canBuy || sku == null || product == null) {
       return;
     }
     if (!widget.controller.isAuthenticated) {
       _message(context.l10n.signInToShopHint);
       return;
     }
-    await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => GlobalShopCheckoutPage(
-          controller: widget.controller,
-          capabilities: _capabilities,
-          items: [
-            {
-              'skuId': commerceId(sku['id']),
-              'quantity': _quantity,
-              'sku': sku,
-              'product': product,
-            },
-          ],
-        ),
-      ),
+    await openGlobalShopCheckout(
+      context,
+      controller: widget.controller,
+      capabilities: _capabilities,
+      items: [
+        {
+          'skuId': commerceId(sku['id']),
+          'quantity': _quantity,
+          'sku': sku,
+          'product': product,
+        },
+      ],
     );
   }
 
@@ -799,9 +806,15 @@ class _GlobalShopProductPageState extends State<GlobalShopProductPage> {
                 if (_rows(product['skus']).isEmpty)
                   Text(globalCatalogPrice(context, product)),
                 if (!widget.controller.commerceEnabled ||
-                    !_capabilities.checkoutEnabled) ...[
+                    !_capabilities.acceptsOrders) ...[
                   const SizedBox(height: 12),
-                  GlobalShopNotice(text: context.l10n.marketUnavailable),
+                  GlobalShopNotice(
+                    text: globalShopOrderingNotice(
+                      context,
+                      widget.controller,
+                      _capabilities,
+                    ),
+                  ),
                 ],
                 for (final url
                     in (product['gallery'] is List
@@ -872,23 +885,12 @@ class _GlobalShopProductPageState extends State<GlobalShopProductPage> {
                         MediaQuery.textScalerOf(context).scale(16) >= 26;
                     final add = OutlinedButton(
                       key: const Key('global-product-add-cart'),
-                      onPressed:
-                          !widget.controller.commerceEnabled ||
-                              _busy ||
-                              !_available
-                          ? null
-                          : _addToCart,
+                      onPressed: _canAdd ? _addToCart : null,
                       child: Text(context.l10n.addToCart),
                     );
                     final buy = FilledButton(
                       key: const Key('global-product-buy-now'),
-                      onPressed:
-                          !widget.controller.commerceEnabled ||
-                              _busy ||
-                              !_available ||
-                              !_capabilities.checkoutEnabled
-                          ? null
-                          : _buyNow,
+                      onPressed: _canBuy ? _buyNow : null,
                       child: Text(context.l10n.buyNow),
                     );
                     if (largeText) {

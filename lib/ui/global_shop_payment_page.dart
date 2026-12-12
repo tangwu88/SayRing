@@ -8,6 +8,7 @@ import '../domain/global_commerce.dart';
 import '../services/api_client.dart';
 import '../services/app_controller.dart';
 import '../services/app_payment_bridge.dart';
+import '../services/global_environment.dart';
 import 'global_shop_widgets.dart';
 import '../domain/module_visibility.dart';
 import 'module_content_gate.dart';
@@ -27,10 +28,11 @@ class GlobalShopPaymentPage extends StatefulWidget {
 
 class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
     with WidgetsBindingObserver {
-  late final String? _owner = widget.controller.session?.accountKey;
+  late final Object? _owner = widget.controller.shopSession;
   Map<String, Object?>? _order;
-  GlobalCommerceCapabilities _capabilities =
-      GlobalCommerceCapabilities.unavailable;
+  GlobalShopPaymentOptions _options = const GlobalShopPaymentOptions(
+    GlobalCommerceCapabilities.unavailable,
+  );
   AppPaymentProvider? _selected;
   AppPaymentProvider? _launchedProvider;
   final _keys = <AppPaymentProvider, String>{};
@@ -44,27 +46,29 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
       mounted &&
       !_closed &&
       _owner != null &&
-      widget.controller.session?.accountKey == _owner;
+      widget.controller.shopSession == _owner;
   bool get _pending =>
-      _order?['status'] == 'PENDING_PAYMENT' &&
-      _order?['readOnly'] != true &&
-      _order?['allowedActions'] is List &&
-      (_order!['allowedActions'] as List).contains('PAY');
+      _order != null && payableShopOrder(_order!, widget.orderId);
+
+  bool get _webEnabled =>
+      _pending &&
+      _options.allowsWeb(_order) &&
+      GlobalEnvironment.shopWebOrder(widget.orderId) != null;
 
   bool _enabled(AppPaymentProvider provider) =>
       widget.controller.canStartGlobalShopPayment &&
-      _capabilities.checkoutEnabled &&
-      !_capabilities.readOnly &&
-      _capabilities.paymentChannels.any(
-        (item) =>
-            item['channel'] ==
-                (provider == AppPaymentProvider.wechat
-                    ? 'wechat_app'
-                    : 'alipay_app') &&
-            item['enabled'] == true &&
-            item['environments'] is List &&
-            (item['environments'] as List).contains('android'),
+      _options.allowsNative(
+        provider == AppPaymentProvider.wechat ? 'wechat_app' : 'alipay_app',
+        _order,
       );
+
+  void _updateOrder(Map<String, Object?> order) {
+    if (order['id'] != widget.orderId) throw const ApiException('订单已变更');
+    _order = order;
+    if (_selected == null || !_enabled(_selected!)) {
+      _selected = AppPaymentProvider.values.where(_enabled).firstOrNull;
+    }
+  }
 
   @override
   void initState() {
@@ -75,7 +79,7 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
   }
 
   void _checkOwner() {
-    if (!mounted || _owner == widget.controller.session?.accountKey) return;
+    if (!mounted || _closed || _owner == widget.controller.shopSession) return;
     setState(() {
       _closed = true;
       _order = null;
@@ -98,17 +102,15 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
       _failed = false;
     });
     try {
-      final result = await Future.wait([
+      final result = await Future.wait<Object>([
         widget.controller.loadGlobalShopOrder(widget.orderId),
-        widget.controller.loadGlobalCommerceCapabilities(),
+        widget.controller.loadGlobalShopPaymentOptions(includeWeb: true),
       ]);
       if (!_current) return;
+      _options = result[1] as GlobalShopPaymentOptions;
+      _updateOrder(result[0] as Map<String, Object?>);
       setState(() {
-        _order = result[0];
-        _capabilities = GlobalCommerceCapabilities.fromJson(result[1]);
-        if (_selected == null || !_enabled(_selected!)) {
-          _selected = AppPaymentProvider.values.where(_enabled).firstOrNull;
-        }
+        _message = null;
       });
     } catch (_) {
       if (_current) setState(() => _failed = true);
@@ -126,17 +128,22 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
 
   Future<void> _resumePayment() async {
     await Future<void>.delayed(const Duration(milliseconds: 450));
-    if (!_current || _paying || _checking) return;
+    if (!_current ||
+        _loading ||
+        _checking ||
+        (_paying && _launchedProvider != AppPaymentProvider.alipay)) {
+      return;
+    }
     final result = _launchedProvider == AppPaymentProvider.wechat
         ? await widget.controller.takeWechatPaymentResult()
         : null;
     if (!_current) return;
     if (result != null) _showResult(result);
-    await _confirmOrder();
+    await _confirmOrder(onReturn: true);
   }
 
   void _showResult(AppPaymentResult result) {
-    if (!_current) return;
+    if (!_current || !_pending) return;
     setState(
       () => _message = result.isCancelled
           ? uiCopy(context, "已取消支付，订单仍可稍后付款")
@@ -200,11 +207,32 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
     } finally {
       if (_current) setState(() => _paying = false);
     }
-    if (_current) await _confirmOrder();
+    if (_current && _pending) await _confirmOrder();
   }
 
-  Future<void> _confirmOrder() async {
-    if (!_current || _checking || _paying) return;
+  Future<void> _payOnWeb() async {
+    if (!_current || _paying || _checking || !_webEnabled) return;
+    setState(() {
+      _paying = true;
+      _message = null;
+      _launchedProvider = null;
+    });
+    try {
+      await widget.controller.openGlobalShopWebPayment(widget.orderId);
+      if (_current) {
+        setState(() => _message = uiCopy(context, "已打开网页商城，返回后将核对付款状态"));
+      }
+    } catch (_) {
+      if (_current) {
+        setState(() => _message = uiCopy(context, "网页商城暂时无法打开，请刷新订单后重试"));
+      }
+    } finally {
+      if (_current) setState(() => _paying = false);
+    }
+  }
+
+  Future<void> _confirmOrder({bool onReturn = false}) async {
+    if (!_current || _checking || (_paying && !onReturn)) return;
     setState(() => _checking = true);
     try {
       for (var attempt = 0; attempt < 4 && _current; attempt++) {
@@ -212,9 +240,9 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
           widget.orderId,
         );
         if (!_current) return;
-        setState(() => _order = order);
+        setState(() => _updateOrder(order));
         if (!_pending) {
-          setState(() => _message = uiCopy(context, "订单状态已更新，请返回查看订单详情"));
+          setState(() => _message = null);
           break;
         }
         if (attempt < 3) await Future<void>.delayed(const Duration(seconds: 2));
@@ -267,7 +295,7 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
                 Text(
                   globalShopMoney(
                     context,
-                    _capabilities.withCurrency(order),
+                    _options.capabilities.withCurrency(order),
                     amountKey: 'payableCents',
                   ),
                   key: const Key('global-payment-amount'),
@@ -275,7 +303,9 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
                 ),
                 const SizedBox(height: 24),
                 if (_pending) ...[
-                  for (final provider in AppPaymentProvider.values)
+                  for (final provider in AppPaymentProvider.values.where(
+                    _enabled,
+                  ))
                     Card(
                       child: ListTile(
                         key: Key('global-payment-${provider.name}'),
@@ -290,9 +320,6 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
                               ? uiCopy(context, "微信支付")
                               : uiCopy(context, "支付宝支付"),
                         ),
-                        subtitle: _enabled(provider)
-                            ? null
-                            : Text(uiCopy(context, "暂不可用")),
                         trailing: _selected == provider
                             ? const Icon(Icons.check_circle_outline)
                             : null,
@@ -301,13 +328,26 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
                             : null,
                       ),
                     ),
-                  if (_selected == null)
+                  if (_webEnabled) ...[
+                    if (_selected != null)
+                      OutlinedButton.icon(
+                        key: const Key('global-payment-web'),
+                        onPressed: _paying || _checking ? null : _payOnWeb,
+                        icon: const Icon(Icons.open_in_browser),
+                        label: Text(uiCopy(context, "在网页商城付款")),
+                      ),
+                    Text(uiCopy(context, "请在网页商城登录下单账号，继续支付此订单")),
+                  ] else if (_selected == null)
                     Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
                       child: Text(uiCopy(context, "当前暂无可用的支付方式，请稍后再试或联系客服")),
                     ),
                 ] else
-                  Text(uiCopy(context, "订单状态已更新，请返回订单详情查看")),
+                  Text(
+                    order['status'] == 'PAID'
+                        ? uiCopy(context, "已付款")
+                        : uiCopy(context, "订单状态已更新，请返回订单详情查看"),
+                  ),
                 if (_message != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
@@ -328,20 +368,26 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
           ? SafeArea(
               minimum: const EdgeInsets.all(16),
               child: FilledButton(
-                key: const Key('global-payment-submit'),
+                key: Key(
+                  _selected == null && _webEnabled
+                      ? 'global-payment-web'
+                      : 'global-payment-submit',
+                ),
                 onPressed:
-                    _selected != null &&
+                    (_selected != null || _webEnabled) &&
                         !_paying &&
                         !_checking &&
                         cents != null &&
                         cents > 0
-                    ? _pay
+                    ? (_selected == null ? _payOnWeb : _pay)
                     : null,
                 child: Text(
                   _paying
                       ? uiCopy(context, "正在打开支付…")
                       : _checking
                       ? uiCopy(context, "正在确认订单…")
+                      : _selected == null && _webEnabled
+                      ? uiCopy(context, "在网页商城付款")
                       : uiCopy(context, "确认付款"),
                 ),
               ),

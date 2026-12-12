@@ -11,6 +11,21 @@ abstract final class GlobalEnvironment {
       '/global/api/saidian-mall/v1/auth/code/request';
   static const sharedCodeLoginPath =
       '/global/api/saidian-mall/v1/auth/code/login';
+  static const shopWebCapabilitiesPath =
+      '/global/api/saidian-mall/v1/storefront/capabilities';
+
+  /// The browser owns its login and receives only the opaque order UUID.
+  static Uri? shopWebOrder(String id) {
+    if (!RegExp(
+      r'^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$',
+    ).hasMatch(id)) {
+      return null;
+    }
+    return Uri.parse(
+      '$origin/global/saidian-mall/',
+    ).replace(fragment: '/pages/order-detail/index?id=$id');
+  }
+
   static const productId = 'say-ring';
   static const downloadPagePath = '/say-ring';
   static Uri get downloadPageUri => Uri.parse('$origin$downloadPagePath');
@@ -122,7 +137,7 @@ abstract final class GlobalEnvironment {
   }
 
   /// The H5 and App use the same verified member for code login. These two
-  /// exact global-realm routes are the only non-V2 API exceptions.
+  /// exact global-realm routes are the only non-V2 authentication exceptions.
   static Uri resolveSharedCodeAuth(Uri origin, String path) {
     if (path != sharedCodeRequestPath && path != sharedCodeLoginPath) {
       throw ArgumentError('Shared code-auth path required');

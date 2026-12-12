@@ -99,8 +99,10 @@ class _Api extends Fake
 
 class _Wearable extends Fake implements WearableBridge {}
 
-class _Bridge extends Fake implements AppPaymentBridge {
+class _Bridge extends Fake implements AppPaymentBridge, ShopPaymentHost {
   int launched = 0;
+  @override
+  Future<bool> canStartShopPayment(String channel) async => true;
   @override
   Future<AppPaymentResult?> takeWechatResult() async => null;
   @override

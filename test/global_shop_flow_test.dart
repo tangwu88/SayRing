@@ -24,7 +24,7 @@ Map<String, Object?> _capabilities({bool nativePayment = true}) => {
   'payments': [
     if (nativePayment)
       {
-        'channel': 'test_native',
+        'channel': 'alipay_app',
         'enabled': true,
         'environments': ['android', 'ios'],
       },
@@ -71,6 +71,20 @@ List<Map<String, Object?>> get _checkoutItems => [
 ];
 
 class _FlowController extends Fake implements AppController {
+  @override
+  Object get shopSession => 'shop-owner';
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
+  @override
+  Future<GlobalShopPaymentOptions> loadGlobalShopPaymentOptions({
+    bool includeWeb = false,
+  }) async => GlobalShopPaymentOptions(
+    GlobalCommerceCapabilities.fromJson(await loadGlobalCommerceCapabilities()),
+    platform: 'android',
+    nativeChannels: const {'alipay_app'},
+  );
   @override
   bool get publicShopReviewsAvailable => true;
   final drafts = <String, Map<String, Object?>>{};

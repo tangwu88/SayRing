@@ -583,6 +583,14 @@ class MainActivity : FlutterActivity() {
 
     private fun handlePaymentMethod(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "canStartShopPayment" -> {
+                val target = when (call.arguments as? String) {
+                    "wechat_app" -> "com.tencent.mm"
+                    "alipay_app" -> "com.eg.android.AlipayGphone"
+                    else -> null
+                }
+                result.success(target != null && packageManager.getLaunchIntentForPackage(target) != null)
+            }
             "startWechatPay" -> startWechatPay(call.arguments, result)
             "takeWechatPayResult" -> result.success(AppPaymentStore.takeWechatResult(this))
             "startAlipay" -> startAlipay(call.argument<String>("orderInfo").orEmpty(), result)

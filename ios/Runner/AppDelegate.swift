@@ -1184,6 +1184,7 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
   private var pendingWechatAuth: FlutterResult?
   private var wechatAuthTimeout: DispatchWorkItem?
   private var pendingAlipayResult: FlutterResult?
+  private var alipayAttempt: UUID?
   private var storeKitChannel: FlutterMethodChannel?
 
   private static let wechatResultDefaultsKey = "cc.saidian.payment.wechat-result.v1"
@@ -1366,13 +1367,14 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
 
   func handlePaymentOpenURL(_ url: URL) -> Bool {
     if wechatIntegrationEnabled && WXApi.handleOpen(url, delegate: self) { return true }
-    guard url.scheme?.caseInsensitiveCompare(configuredAlipayScheme) == .orderedSame else {
+    guard let attempt = alipayAttempt, !configuredAlipayScheme.isEmpty,
+      url.scheme?.caseInsensitiveCompare(configuredAlipayScheme) == .orderedSame else {
       return false
     }
     AlipaySDK.defaultService().processOrder(
       withPaymentResult: url,
       standbyCallback: { [weak self] values in
-        self?.completeAlipay(values)
+        self?.completeAlipay(values, attempt: attempt)
       }
     )
     return true
@@ -1490,6 +1492,17 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
       startWechatPayment(call.arguments as? [String: Any], result: result)
     case "takeWechatPayResult":
       result(takeWechatPaymentResult())
+    case "canStartShopPayment":
+      guard call.arguments as? String == "alipay_app" else {
+        result(false)
+        return
+      }
+      let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+      let registered = types?.contains {
+        ($0["CFBundleURLSchemes"] as? [String])?.contains(configuredAlipayScheme) == true
+      } == true
+      result(registered && !configuredAlipayScheme.isEmpty &&
+        UIApplication.shared.canOpenURL(URL(string: "alipays://")!))
     case "startAlipay":
       let arguments = call.arguments as? [String: Any]
       startAlipayPayment(arguments?["orderInfo"] as? String, result: result)
@@ -1613,19 +1626,28 @@ private final class RingHealthReminderSoundBridge: NSObject, AVAudioPlayerDelega
       result(FlutterError(code: "ALIPAY_BUSY", message: "已有支付宝支付正在处理中", details: nil))
       return
     }
+    let attempt = UUID()
+    alipayAttempt = attempt
     pendingAlipayResult = result
+    // A missing callback must eventually release the bridge. Only a server
+    // order read can confirm payment, including after an interrupted return.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+      self?.completeAlipay(nil, attempt: attempt)
+    }
     AlipaySDK.defaultService().payOrder(
       order,
       fromScheme: configuredAlipayScheme,
       callback: { [weak self] values in
-        self?.completeAlipay(values)
+        self?.completeAlipay(values, attempt: attempt)
       }
     )
   }
 
-  private func completeAlipay(_ values: [AnyHashable: Any]?) {
+  private func completeAlipay(_ values: [AnyHashable: Any]?, attempt: UUID) {
     DispatchQueue.main.async { [weak self] in
-      guard let self, let pending = self.pendingAlipayResult else { return }
+      guard let self, self.alipayAttempt == attempt,
+        let pending = self.pendingAlipayResult else { return }
+      self.alipayAttempt = nil
       self.pendingAlipayResult = nil
       pending(IOSPaymentPayloadMapper.flutterDictionary(values))
     }

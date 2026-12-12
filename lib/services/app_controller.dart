@@ -37,6 +37,7 @@ import '../domain/sleep_timeline.dart';
 import '../domain/sleep_report_view.dart';
 import '../domain/global_account.dart';
 import '../domain/global_commerce.dart';
+import 'global_environment.dart';
 import '../domain/global_care.dart';
 import '../l10n/global_locale_controller.dart';
 import 'api_client.dart';
@@ -398,6 +399,14 @@ class AppController extends ChangeNotifier {
       wellnessOnly: wellnessOnly,
       healthReadPolicy: readPolicy,
       moduleVisibility: modulePlatform == null ? null : ModuleVisibilityLease(),
+      // Mobile builds include physical-goods checkout. The build can
+      // explicitly opt out; display configuration alone cannot enable it.
+      commerceEnabled: modulePlatform != null
+          ? const bool.fromEnvironment(
+              'SAY_RING_COMMERCE_ENABLED',
+              defaultValue: true,
+            )
+          : const bool.fromEnvironment('SAY_RING_COMMERCE_ENABLED'),
       // The iOS scope remains closed even when a remote flag or old cache is
       // enabled. Other platforms retain the main branch's existing behavior.
       generalAiEnabled:
@@ -705,11 +714,19 @@ class AppController extends ChangeNotifier {
   }
 
   /// A release switch, independent of account state and device capabilities.
-  /// Keep commerce code/data intact; a later upgrade can explicitly enable it.
   final bool _commerceCeiling;
   bool get commerceEnabled =>
       _commerceCeiling &&
       (moduleVisibility?.allows(SayRingModule.mall) ?? true);
+
+  Object? get shopSession =>
+      _disposed || _accountTransitioning || !commerceEnabled || session == null
+      ? null
+      : (
+          session!.accountKey,
+          _sessionGeneration,
+          moduleVisibility?.generationFor(SayRingModule.mall),
+        );
 
   /// A build-time ceiling for general AI, independent of optional sleep AI.
   /// Production defaults closed; reopening requires a reviewed app release.
@@ -864,6 +881,9 @@ class AppController extends ChangeNotifier {
   Future<T> _globalCommerceAccountRequest<T>(
     Future<T> Function(GlobalCommerceApi api) request,
   ) => _moduleRead(SayRingModule.mall, () async {
+    if (!commerceEnabled || _disposed || _accountTransitioning) {
+      throw const FeatureNotConfiguredException('商城暂未开放');
+    }
     final generation = _sessionGeneration;
     final owner = session;
     if (owner == null) {
@@ -882,13 +902,66 @@ class AppController extends ChangeNotifier {
   Future<Map<String, Object?>> loadGlobalCommerceCapabilities() async =>
       _globalCommerceApi.getGlobalCommerceCapabilities();
 
-  // Keep existing iOS purchase ceilings closed. Native checkout is additive
-  // for the Android storefront and never falls back to H5/domestic signing.
+  String get _shopPlatform => kIsWeb
+      ? ''
+      : switch (defaultTargetPlatform) {
+          TargetPlatform.iOS => 'ios',
+          TargetPlatform.android => 'android',
+          _ => '',
+        };
+
   bool get canStartGlobalShopPayment =>
-      !kIsWeb &&
       commerceEnabled &&
-      defaultTargetPlatform == TargetPlatform.android &&
+      _shopPlatform.isNotEmpty &&
       _api is GlobalShopPaymentApi;
+
+  Future<GlobalShopPaymentOptions> loadGlobalShopPaymentOptions({
+    bool includeWeb = false,
+  }) => _globalCommerceAccountRequest((api) async {
+    final caps = GlobalCommerceCapabilities.fromJson(
+      await api.getGlobalCommerceCapabilities(),
+    );
+    final host = _paymentBridge;
+    final platform = _shopPlatform;
+    if (!canStartGlobalShopPayment ||
+        !caps.acceptsOrders ||
+        (platform == 'ios' && !caps.acceptsChinaOrders)) {
+      return GlobalShopPaymentOptions(caps);
+    }
+    // Resolve the device and the server before reserving a payment channel.
+    // An active App payment cannot safely be converted to a WAP payment.
+    if (host is! ShopPaymentHost) return GlobalShopPaymentOptions(caps);
+    final nativeChannels = <String>{};
+    for (final channel in ['alipay_app', 'wechat_app']) {
+      if (!supportsShopChannel(platform, channel) ||
+          !caps.offers(channel, platform)) {
+        continue;
+      }
+      try {
+        if (await (host as ShopPaymentHost).canStartShopPayment(channel)) {
+          nativeChannels.add(channel);
+        }
+      } catch (_) {
+        // Older or incomplete native integration. Check the storefront below.
+      }
+    }
+    var browser = GlobalCommerceCapabilities.unavailable;
+    if (caps.acceptsChinaOrders && (nativeChannels.isEmpty || includeWeb)) {
+      try {
+        browser = GlobalCommerceCapabilities.fromJson(
+          await (_api as GlobalShopPaymentApi).getShopWebCapabilities(),
+        );
+      } catch (_) {
+        // An offline storefront must never make an order payable.
+      }
+    }
+    return GlobalShopPaymentOptions(
+      caps,
+      platform: platform,
+      nativeChannels: nativeChannels,
+      browser: browser,
+    );
+  });
 
   bool _globalShopPaymentLaunching = false;
 
@@ -896,6 +969,20 @@ class AppController extends ChangeNotifier {
     required String orderId,
     required AppPaymentProvider provider,
     required String idempotencyKey,
+  }) => _launchShopPayment(
+    orderId: orderId,
+    provider: provider,
+    idempotencyKey: idempotencyKey,
+  );
+
+  Future<void> openGlobalShopWebPayment(String orderId) async {
+    await _launchShopPayment(orderId: orderId);
+  }
+
+  Future<AppPaymentResult?> _launchShopPayment({
+    required String orderId,
+    AppPaymentProvider? provider,
+    String? idempotencyKey,
   }) async {
     final owner = session;
     final generation = _sessionGeneration;
@@ -920,45 +1007,49 @@ class AppController extends ChangeNotifier {
     }
     _globalShopPaymentLaunching = true;
     try {
-      final caps = GlobalCommerceCapabilities.fromJson(
-        await loadGlobalCommerceCapabilities(),
+      final options = await loadGlobalShopPaymentOptions(
+        includeWeb: provider == null,
       );
       requireCurrent();
-      final channel = provider == AppPaymentProvider.wechat
-          ? 'wechat_app'
-          : 'alipay_app';
-      final enabled = caps.paymentChannels.any(
-        (item) =>
-            item['channel'] == channel &&
-            item['enabled'] == true &&
-            item['environments'] is List &&
-            (item['environments'] as List).contains('android'),
-      );
-      if (caps.readOnly || !caps.checkoutEnabled || !enabled) {
+      if (!options.canCheckout) {
         throw const ApiException('当前支付方式暂不可用，请稍后再试');
       }
       final order = await loadGlobalShopOrder(orderId);
       requireCurrent();
-      if (order['id'] != orderId ||
-          order['status'] != 'PENDING_PAYMENT' ||
-          commerceCents(order['payableCents']) == null ||
-          commerceCents(order['payableCents'])! <= 0 ||
-          order['readOnly'] == true ||
-          order['allowedActions'] is! List ||
-          !(order['allowedActions'] as List).contains('PAY')) {
+      if (!payableShopOrder(order, orderId) ||
+          order['currency'] != options.capabilities.currency) {
         throw const ApiException('订单状态已更新，请刷新后查看');
+      }
+      if (provider == null) {
+        if (!options.allowsWeb(order) ||
+            GlobalEnvironment.shopWebOrder(orderId) == null ||
+            !await (_paymentBridge as ShopPaymentHost).openShopWebOrder(
+              orderId,
+            )) {
+          throw const ApiException('网页商城暂时无法打开，请刷新订单后重试');
+        }
+        requireCurrent();
+        return null;
+      }
+      final channel = provider == AppPaymentProvider.wechat
+          ? 'wechat_app'
+          : 'alipay_app';
+      if (idempotencyKey == null || !options.allowsNative(channel, order)) {
+        throw const ApiException('当前支付方式暂不可用，请稍后再试');
       }
       final payment = await (_api as GlobalShopPaymentApi)
           .createGlobalShopPayment(
             orderId: orderId,
             channel: channel,
-            platform: 'android',
+            platform: options.platform,
             idempotencyKey: idempotencyKey,
           );
       requireCurrent();
       if (payment['businessType'] != 'commerce_order' ||
           payment['businessId'] != orderId ||
           payment['channel'] != channel ||
+          (payment.containsKey('platform') &&
+              payment['platform'] != options.platform) ||
           payment['status'] != 'pending' ||
           payment['currency'] != order['currency'] ||
           commerceCents(payment['amountCents']) == null ||

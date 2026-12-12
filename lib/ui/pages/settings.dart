@@ -261,8 +261,9 @@ class AccountSettingsPage extends StatelessWidget {
                   ListTile(
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) =>
-                            ShopAddressBookPage(controller: controller),
+                        builder: (_) => controller.isGlobalEdition
+                            ? GlobalShopAddressesPage(controller: controller)
+                            : ShopAddressBookPage(controller: controller),
                       ),
                     ),
                     leading: const Icon(Icons.location_on_outlined),

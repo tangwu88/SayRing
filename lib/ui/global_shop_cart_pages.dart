@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
@@ -11,7 +10,41 @@ import '../domain/global_commerce.dart';
 import '../l10n/global_locale_controller.dart';
 import '../services/api_client.dart';
 import '../services/app_controller.dart';
+import 'global_shop_payment_page.dart';
 import 'global_shop_widgets.dart';
+
+/// "Buy now" and the cart must both continue the order just created.
+Future<bool> openGlobalShopCheckout(
+  BuildContext context, {
+  required AppController controller,
+  required List<Map<String, Object?>> items,
+  required GlobalCommerceCapabilities capabilities,
+}) async {
+  final owner = controller.shopSession;
+  if (owner == null || !capabilities.acceptsOrders) return false;
+  final id = await Navigator.of(context).push<String>(
+    MaterialPageRoute(
+      builder: (_) => GlobalShopCheckoutPage(
+        controller: controller,
+        items: items,
+        capabilities: capabilities,
+      ),
+    ),
+  );
+  if (id == null ||
+      id.isEmpty ||
+      !context.mounted ||
+      controller.shopSession != owner) {
+    return false;
+  }
+  await Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) =>
+          GlobalShopPaymentPage(controller: controller, orderId: id),
+    ),
+  );
+  return controller.shopSession == owner;
+}
 
 class GlobalShopCartPage extends StatefulWidget {
   const GlobalShopCartPage({required this.controller, super.key});
@@ -23,6 +56,9 @@ class GlobalShopCartPage extends StatefulWidget {
 }
 
 class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
+  late final Object? _owner = widget.controller.shopSession;
+  bool get _current =>
+      mounted && _owner != null && widget.controller.shopSession == _owner;
   Map<String, Object?> _cart = const {};
   GlobalCommerceCapabilities _capabilities =
       GlobalCommerceCapabilities.unavailable;
@@ -47,6 +83,7 @@ class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
   }
 
   Future<void> _load() async {
+    if (!_current) return;
     final generation = ++_generation;
     setState(() {
       _loading = true;
@@ -57,7 +94,7 @@ class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
         widget.controller.loadGlobalShopCart(),
         widget.controller.loadGlobalCommerceCapabilities(),
       ]);
-      if (!mounted || generation != _generation) return;
+      if (!_current || generation != _generation) return;
       setState(() {
         _cart = values[0] as Map<String, Object?>;
         _capabilities = GlobalCommerceCapabilities.fromJson(
@@ -80,7 +117,7 @@ class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
     required int quantity,
     required bool selected,
   }) async {
-    if (_busy) return;
+    if (!_current || _busy || _capabilities.readOnly) return;
     final sku = commerceMap(item['sku']);
     final skuId = commerceId(item['skuId'] ?? item['sku_id'] ?? sku['id']);
     final stock = commerceCents(sku['stock']);
@@ -104,7 +141,7 @@ class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
   }
 
   Future<void> _remove(Map<String, Object?> item) async {
-    if (_busy) return;
+    if (!_current || _busy || _capabilities.readOnly) return;
     final id = commerceId(item['id']);
     if (id.isEmpty) return;
     setState(() => _busy = true);
@@ -119,6 +156,7 @@ class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
   }
 
   Future<void> _checkout() async {
+    if (!_current || _busy || !_capabilities.acceptsOrders) return;
     final items = _selected
         .map((item) {
           final sku = commerceMap(item['sku']);
@@ -135,20 +173,13 @@ class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
       _message(context.l10n.selectItemsToContinue);
       return;
     }
-    final orderId = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => GlobalShopCheckoutPage(
-          controller: widget.controller,
-          items: items,
-          capabilities: _capabilities,
-        ),
-      ),
+    final placed = await openGlobalShopCheckout(
+      context,
+      controller: widget.controller,
+      items: items,
+      capabilities: _capabilities,
     );
-    if (!mounted) return;
-    if (orderId?.isNotEmpty == true) {
-      _message(context.l10n.orderPlaced);
-      await _load();
-    }
+    if (mounted && placed) await _load();
   }
 
   void _message(String value) {
@@ -158,7 +189,17 @@ class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) => !_current
+        ? Scaffold(
+            appBar: AppBar(title: Text(context.l10n.cart)),
+            body: Center(child: Text(context.l10n.signInToShopHint)),
+          )
+        : _buildCart(context),
+  );
+
+  Widget _buildCart(BuildContext context) => Scaffold(
     key: const Key('global-shop-cart-page'),
     appBar: AppBar(title: Text(context.l10n.cart)),
     body: _loading
@@ -171,10 +212,24 @@ class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
             onRefresh: _load,
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 124),
-              children: [for (final item in _items) _cartItem(item)],
+              children: [
+                if (!_capabilities.acceptsOrders)
+                  GlobalShopNotice(
+                    text: globalShopOrderingNotice(
+                      context,
+                      widget.controller,
+                      _capabilities,
+                    ),
+                  ),
+                for (final item in _items)
+                  AbsorbPointer(
+                    absorbing: _capabilities.readOnly,
+                    child: _cartItem(item),
+                  ),
+              ],
             ),
           ),
-    bottomNavigationBar: _items.isEmpty
+    bottomNavigationBar: _items.isEmpty || _loading || _failed
         ? null
         : SafeArea(
             top: false,
@@ -194,7 +249,12 @@ class _GlobalShopCartPageState extends State<GlobalShopCartPage> {
                   );
                   final action = FilledButton(
                     key: const Key('global-cart-checkout'),
-                    onPressed: _busy || _selected.isEmpty ? null : _checkout,
+                    onPressed:
+                        _busy ||
+                            _selected.isEmpty ||
+                            !_capabilities.acceptsOrders
+                        ? null
+                        : _checkout,
                     child: Text(context.l10n.checkout),
                   );
                   if (MediaQuery.textScalerOf(context).scale(16) >= 26) {
@@ -386,6 +446,12 @@ class GlobalShopCheckoutPage extends StatefulWidget {
 }
 
 class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
+  late final Object? _owner = widget.controller.shopSession;
+  bool get _current =>
+      mounted && _owner != null && widget.controller.shopSession == _owner;
+  GlobalShopPaymentOptions _options = const GlobalShopPaymentOptions(
+    GlobalCommerceCapabilities.unavailable,
+  );
   List<Map<String, Object?>> _addresses = const [];
   List<Map<String, Object?>> _coupons = const [];
   Map<String, Object?>? _address;
@@ -408,7 +474,7 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
   void initState() {
     super.initState();
     _capabilities = widget.capabilities;
-    unawaited(_load());
+    if (_current) unawaited(_load());
   }
 
   @override
@@ -427,15 +493,14 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
       final values = await Future.wait<Object?>([
         widget.controller.loadGlobalShopAddresses(),
         widget.controller.loadGlobalShopCoupons(),
-        widget.controller.loadGlobalCommerceCapabilities(),
+        widget.controller.loadGlobalShopPaymentOptions(),
         _readDraft(),
       ]);
-      if (!mounted) return;
+      if (!_current) return;
       _addresses = values[0] as List<Map<String, Object?>>;
       _coupons = values[1] as List<Map<String, Object?>>;
-      _capabilities = GlobalCommerceCapabilities.fromJson(
-        values[2] as Map<String, Object?>,
-      );
+      _options = values[2] as GlobalShopPaymentOptions;
+      _capabilities = _options.capabilities;
       _address = _addresses.cast<Map<String, Object?>?>().firstWhere(
         (item) => item?['isDefault'] == true,
         orElse: () => _addresses.isEmpty ? null : _addresses.first,
@@ -543,6 +608,7 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
   }
 
   Future<void> _refreshQuote() async {
+    if (!_current) return;
     final address = _address;
     if (address == null || _orderItems.isEmpty) {
       if (mounted) {
@@ -568,7 +634,11 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
         buyerRemark: _remark.text,
       );
       final quote = commerceMap(result['quote']);
-      if (quote.isEmpty) throw StateError('missing quote');
+      if ((commerceCents(quote['payableCents']) ?? 0) <= 0 ||
+          (quote['currency'] != null &&
+              quote['currency'] != _capabilities.currency)) {
+        throw StateError('invalid quote');
+      }
       if (mounted && generation == _quoteGeneration) {
         setState(() => _quote = quote);
       }
@@ -602,13 +672,28 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
   }
 
   Future<void> _placeOrder() async {
-    if (_submitting ||
-        (_frozenRequest == null && (_quote == null || _address == null))) {
-      return;
-    }
+    if (!_canPlaceOrder) return;
     setState(() => _submitting = true);
     var request = _frozenRequest;
     if (request == null) {
+      // A device, a channel or the market may have changed while the
+      // customer edited the address. Do not reserve an unpayable new order.
+      try {
+        final options = await widget.controller.loadGlobalShopPaymentOptions();
+        if (!mounted || !_current) return;
+        _options = options;
+        _capabilities = options.capabilities;
+        if (!options.canCheckout) {
+          setState(() => _submitting = false);
+          return;
+        }
+      } catch (_) {
+        if (mounted && _current) {
+          setState(() => _submitting = false);
+          _message(context.l10n.serviceUnavailable);
+        }
+        return;
+      }
       final fingerprint = commerceText(_quote!['fingerprint']);
       if (!RegExp(r'^q1:[a-f0-9]{64}$').hasMatch(fingerprint)) {
         setState(() => _submitting = false);
@@ -632,6 +717,7 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
           'request': request,
           'quote': _quote,
         });
+        if (!_current) return;
         _frozenRequest = request;
       } catch (_) {
         _idempotencyKey = null;
@@ -656,9 +742,11 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
       );
       final id = commerceId(order['id']);
       if (id.isEmpty) throw StateError('missing order');
+      if (!_current) return;
       await _clearDraft();
-      if (mounted) Navigator.of(context).pop(id);
+      if (mounted && _current) Navigator.of(context).pop(id);
     } on ApiException catch (error) {
+      if (!_current) return;
       final deterministic =
           error.code == 'quote_changed' ||
           (error.statusCode != null &&
@@ -692,18 +780,13 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
     }
   }
 
-  String get _platform => switch (defaultTargetPlatform) {
-    TargetPlatform.iOS => 'ios',
-    _ => 'android',
-  };
-
   bool get _canPlaceOrder =>
+      _current &&
       !_submitting &&
       !_quoting &&
-      (_frozenRequest != null || (_address != null && _quote != null)) &&
-      _capabilities.checkoutEnabled &&
-      !_capabilities.readOnly &&
-      _capabilities.hasNativePayment(_platform);
+      _capabilities.acceptsOrders &&
+      (_frozenRequest != null ||
+          (_address != null && _quote != null && _options.canCheckout));
 
   void _message(String value) {
     ScaffoldMessenger.of(context)
@@ -712,7 +795,17 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) => !_current
+        ? Scaffold(
+            appBar: AppBar(),
+            body: Center(child: Text(uiCopy(context, "请登录后重新打开订单"))),
+          )
+        : PopScope(canPop: !_submitting, child: _buildCheckout(context)),
+  );
+
+  Widget _buildCheckout(BuildContext context) => Scaffold(
     key: const Key('global-shop-checkout-page'),
     appBar: AppBar(title: Text(context.l10n.confirmOrder)),
     body: _loading
@@ -732,10 +825,27 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
               const SizedBox(height: 12),
               if (_submissionUncertain)
                 GlobalShopNotice(text: context.l10n.orderSubmissionUncertain)
-              else if (!_capabilities.checkoutEnabled || _capabilities.readOnly)
-                GlobalShopNotice(text: context.l10n.marketUnavailable)
-              else if (!_capabilities.hasNativePayment(_platform))
+              else if (!_capabilities.acceptsOrders)
+                GlobalShopNotice(
+                  text: globalShopOrderingNotice(
+                    context,
+                    widget.controller,
+                    _capabilities,
+                  ),
+                )
+              else if (!_options.canCheckout) ...[
                 GlobalShopNotice(text: context.l10n.paymentUnavailable),
+                TextButton.icon(
+                  key: const Key('global-retry-payment-options'),
+                  onPressed: _loading || _submitting
+                      ? null
+                      : _retryPaymentOptions,
+                  icon: const Icon(Icons.refresh),
+                  label: Text(context.l10n.retry),
+                ),
+              ] else if (_options.nativeChannels.isEmpty &&
+                  _options.allowsWeb())
+                GlobalShopNotice(text: uiCopy(context, "下单后可在网页商城用同一账号付款")),
             ],
           ),
     bottomNavigationBar: _loading || _failed
@@ -758,6 +868,22 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
             ),
           ),
   );
+
+  Future<void> _retryPaymentOptions() async {
+    if (!_current || _loading || _submitting) return;
+    setState(() => _loading = true);
+    try {
+      final options = await widget.controller.loadGlobalShopPaymentOptions();
+      if (!_current) return;
+      _options = options;
+      _capabilities = options.capabilities;
+      if (_options.canCheckout) await _refreshQuote();
+    } catch (_) {
+      if (mounted && _current) _message(context.l10n.serviceUnavailable);
+    } finally {
+      if (_current) setState(() => _loading = false);
+    }
+  }
 
   Widget _addressCard() => Card(
     child: InkWell(
