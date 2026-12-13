@@ -46,6 +46,7 @@ import 'cardiovascular_model.dart';
 import '../domain/cardiovascular_health.dart';
 import '../domain/home_health_cards.dart';
 import 'app_payment_bridge.dart';
+import 'shop_web_checkout.dart';
 import 'app_notification_service.dart';
 import 'local_health_store.dart';
 import 'notification_inbox.dart';
@@ -975,14 +976,18 @@ class AppController extends ChangeNotifier {
     idempotencyKey: idempotencyKey,
   );
 
-  Future<void> openGlobalShopWebPayment(String orderId) async {
-    await _launchShopPayment(orderId: orderId);
+  Future<void> openGlobalShopWebPayment(
+    String orderId, {
+    required Future<void> Function(ShopWebCheckout) open,
+  }) async {
+    await _launchShopPayment(orderId: orderId, openWeb: open);
   }
 
   Future<AppPaymentResult?> _launchShopPayment({
     required String orderId,
     AppPaymentProvider? provider,
     String? idempotencyKey,
+    Future<void> Function(ShopWebCheckout)? openWeb,
   }) async {
     final owner = session;
     final generation = _sessionGeneration;
@@ -1020,36 +1025,36 @@ class AppController extends ChangeNotifier {
           order['currency'] != options.capabilities.currency) {
         throw const ApiException('订单状态已更新，请刷新后查看');
       }
-      if (provider == null) {
-        if (!options.allowsWeb(order) ||
-            GlobalEnvironment.shopWebOrder(orderId) == null ||
-            !await (_paymentBridge as ShopPaymentHost).openShopWebOrder(
-              orderId,
-            )) {
-          throw const ApiException('网页商城暂时无法打开，请刷新订单后重试');
-        }
-        requireCurrent();
-        return null;
-      }
-      final channel = provider == AppPaymentProvider.wechat
-          ? 'wechat_app'
-          : 'alipay_app';
-      if (idempotencyKey == null || !options.allowsNative(channel, order)) {
+      final channel = switch (provider) {
+        AppPaymentProvider.wechat => 'wechat_app',
+        AppPaymentProvider.alipay => 'alipay_app',
+        null => options.webChannel(order),
+      };
+      if (channel == null ||
+          (provider != null && !options.allowsNative(channel, order)) ||
+          (provider == null &&
+              (openWeb == null ||
+                  GlobalEnvironment.shopWebOrder(orderId) == null))) {
         throw const ApiException('当前支付方式暂不可用，请稍后再试');
       }
+      final platform = provider == null ? 'h5' : options.platform;
+      // The web shop and the app must reuse the same payment on retry.
+      final key = provider == null
+          ? 'commerce-payment:$orderId:$channel'
+          : idempotencyKey!;
       final payment = await (_api as GlobalShopPaymentApi)
           .createGlobalShopPayment(
             orderId: orderId,
             channel: channel,
-            platform: options.platform,
-            idempotencyKey: idempotencyKey,
+            platform: platform,
+            idempotencyKey: key,
           );
       requireCurrent();
       if (payment['businessType'] != 'commerce_order' ||
           payment['businessId'] != orderId ||
           payment['channel'] != channel ||
           (payment.containsKey('platform') &&
-              payment['platform'] != options.platform) ||
+              payment['platform'] != platform) ||
           payment['status'] != 'pending' ||
           payment['currency'] != order['currency'] ||
           commerceCents(payment['amountCents']) == null ||
@@ -1058,6 +1063,15 @@ class AppController extends ChangeNotifier {
         throw const ApiException('付款信息已更新，请刷新订单后重试');
       }
       // Only dispatch a signed invoke payload for this owner/order/amount.
+      if (provider == null) {
+        final checkout = ShopWebCheckout.fromPayment(payment);
+        if (checkout == null) {
+          throw const ApiException('付款信息已更新，请刷新订单后重试');
+        }
+        await openWeb!(checkout);
+        requireCurrent();
+        return null;
+      }
       if (provider == AppPaymentProvider.wechat) {
         final signed = AppPaymentPayloadParser.wechat(payment['invoke']);
         if (signed.isEmpty) throw const ApiException('暂时无法发起微信支付，请稍后重试');

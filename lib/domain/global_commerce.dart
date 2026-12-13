@@ -119,22 +119,28 @@ class GlobalShopPaymentOptions {
                   capabilities.countryCodes.contains(order['countryCode'])) &&
               _matchesActiveChannel(order, {channel})));
 
-  bool allowsWeb([Map<String, Object?>? order]) {
-    if (!capabilities.acceptsChinaOrders || !browser.acceptsChinaOrders) {
-      return false;
+  bool allowsWeb([Map<String, Object?>? order]) => webChannel(order) != null;
+
+  String? webChannel([Map<String, Object?>? order]) {
+    if ((platform != 'ios' && platform != 'android') ||
+        !capabilities.acceptsChinaOrders ||
+        !browser.acceptsChinaOrders ||
+        !browser.offers('alipay_wap', 'browser')) {
+      return null;
     }
-    final channels = {
-      for (final channel in ['alipay_wap', 'alipay_page'])
-        if (browser.offers(channel, 'browser')) channel,
-    };
-    // Mobile browsers start WAP. An existing page payment can also be
-    // continued by the H5 order page, but we never start a second channel.
-    return channels.contains('alipay_wap') &&
-        (order == null ||
-            (order['currency'] == 'CNY' &&
-                (order['countryCode'] == null ||
-                    order['countryCode'] == 'CN') &&
-                _matchesActiveChannel(order, channels)));
+    if (order == null) return 'alipay_wap';
+    if (order['currency'] != 'CNY' ||
+        (order['countryCode'] != null && order['countryCode'] != 'CN')) {
+      return null;
+    }
+    // New mobile payments use WAP. Only resume PAGE if the original order
+    // already has that single active channel in the web shop.
+    if (_matchesActiveChannel(order, {'alipay_wap'})) return 'alipay_wap';
+    if (browser.offers('alipay_page', 'browser') &&
+        _matchesActiveChannel(order, {'alipay_page'})) {
+      return 'alipay_page';
+    }
+    return null;
   }
 
   bool _matchesActiveChannel(Map<String, Object?> order, Set<String> allowed) {

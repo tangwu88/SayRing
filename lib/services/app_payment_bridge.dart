@@ -1,9 +1,6 @@
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
-
-import 'global_environment.dart';
 
 enum AppPaymentProvider { wechat, alipay }
 
@@ -146,7 +143,6 @@ abstract interface class AppPaymentBridge {
 /// Kept separate from digital purchases and from the order-signing API.
 abstract interface class ShopPaymentHost {
   Future<bool> canStartShopPayment(String channel);
-  Future<bool> openShopWebOrder(String orderId);
 }
 
 class MethodChannelAppPaymentBridge
@@ -161,13 +157,6 @@ class MethodChannelAppPaymentBridge
           .invokeMethod<bool>('canStartShopPayment', channel)
           .timeout(const Duration(seconds: 2)) ==
       true;
-
-  @override
-  Future<bool> openShopWebOrder(String orderId) async {
-    final uri = GlobalEnvironment.shopWebOrder(orderId);
-    if (uri == null) return false;
-    return launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
 
   @override
   Future<void> startWechat(Map<String, Object?> signedParameters) async {

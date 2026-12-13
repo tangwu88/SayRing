@@ -1666,8 +1666,8 @@ class GlobalSaydianApiClient extends SaydianApiClient
 
   @override
   Future<Map<String, Object?>> getShopWebCapabilities() async {
-    // Public H5 metadata is a raw JSON object, not an authenticated App V2
-    // envelope. The browser handles all H5 login and payment operations.
+    // Only the capability probe is public. The authenticated V2 endpoint
+    // below binds a physical order to the current member for both flows.
     final response = await _performRequest(
       () => _client
           .get(_baseUri.resolve(GlobalEnvironment.shopWebCapabilitiesPath))
@@ -1689,7 +1689,10 @@ class GlobalSaydianApiClient extends SaydianApiClient
     required String platform,
     required String idempotencyKey,
   }) async {
-    if (!supportsShopChannel(platform, channel) ||
+    final web =
+        platform == 'h5' &&
+        const {'alipay_wap', 'alipay_page'}.contains(channel);
+    if ((!web && !supportsShopChannel(platform, channel)) ||
         idempotencyKey.trim().length < 8 ||
         idempotencyKey.length > 160) {
       throw const ApiException('请重新选择支付方式');

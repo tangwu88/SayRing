@@ -14,7 +14,7 @@ abstract final class GlobalEnvironment {
   static const shopWebCapabilitiesPath =
       '/global/api/saidian-mall/v1/storefront/capabilities';
 
-  /// The browser owns its login and receives only the opaque order UUID.
+  /// Recognize the storefront's return destination without loading its login.
   static Uri? shopWebOrder(String id) {
     if (!RegExp(
       r'^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$',

@@ -843,9 +843,7 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
                   icon: const Icon(Icons.refresh),
                   label: Text(context.l10n.retry),
                 ),
-              ] else if (_options.nativeChannels.isEmpty &&
-                  _options.allowsWeb())
-                GlobalShopNotice(text: uiCopy(context, "下单后可在网页商城用同一账号付款")),
+              ],
             ],
           ),
     bottomNavigationBar: _loading || _failed

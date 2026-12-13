@@ -2342,14 +2342,10 @@ const legacyUiEnglish = <String, String>{
   "已付款": "Paid",
   "商城维护中，请稍后再试": "The shop is under maintenance. Try again later.",
   "当前版本仅支持浏览商品": "This version only supports browsing the shop.",
-  "下单后可在网页商城用同一账号付款":
-      "After placing your order, sign in to the web shop with the same account to pay.",
-  "在网页商城付款": "Pay in the web shop",
-  "请在网页商城登录下单账号，继续支付此订单":
-      "Sign in to the web shop with the account you used for this order.",
-  "已打开网页商城，返回后将核对付款状态": "Web shop opened. We’ll check payment when you return.",
-  "网页商城暂时无法打开，请刷新订单后重试":
-      "Could not open the web shop. Refresh the order and try again.",
+  "支付宝网页付款": "Use Alipay web checkout",
+  "收银台暂时无法打开，请返回订单重试":
+      "Couldn’t open checkout. Return to the order and try again.",
+  "返回订单": "Back to order",
   "订单信息加载失败": "Could not load order information",
   "订单号": "Order number",
   "订单号 {p0}": "Order number {p0}",

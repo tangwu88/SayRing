@@ -9,6 +9,7 @@ import '../services/api_client.dart';
 import '../services/app_controller.dart';
 import '../services/app_payment_bridge.dart';
 import '../services/global_environment.dart';
+import 'global_shop_web_checkout_page.dart';
 import 'global_shop_widgets.dart';
 import '../domain/module_visibility.dart';
 import 'module_content_gate.dart';
@@ -121,6 +122,8 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The embedded cashier owns its own wallet hand-off until it closes.
+    if (_paying && _launchedProvider == null) return;
     if (state == AppLifecycleState.resumed && _order != null && _current) {
       unawaited(_resumePayment());
     }
@@ -217,25 +220,49 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
       _message = null;
       _launchedProvider = null;
     });
+    var returned = false;
     try {
-      await widget.controller.openGlobalShopWebPayment(widget.orderId);
+      await widget.controller.openGlobalShopWebPayment(
+        widget.orderId,
+        open: (checkout) async {
+          if (!_current || ModalRoute.of(context)?.isCurrent != true) return;
+          final page = GlobalShopWebCheckoutPage(
+            controller: widget.controller,
+            owner: _owner!,
+            checkout: checkout,
+          );
+          returned =
+              await Navigator.of(
+                context,
+              ).push<bool>(MaterialPageRoute(builder: (_) => page)) ==
+              true;
+        },
+      );
+    } on ApiException catch (error) {
       if (_current) {
-        setState(() => _message = uiCopy(context, "已打开网页商城，返回后将核对付款状态"));
+        setState(
+          () => _message = uiErrorCopy(
+            context,
+            error.message,
+            fallback: uiCopy(context, "支付暂时无法使用，请稍后重试"),
+          ),
+        );
       }
     } catch (_) {
       if (_current) {
-        setState(() => _message = uiCopy(context, "网页商城暂时无法打开，请刷新订单后重试"));
+        setState(() => _message = uiCopy(context, "支付暂时无法使用，请稍后重试"));
       }
     } finally {
       if (_current) setState(() => _paying = false);
     }
+    if (_current && _pending) await _confirmOrder(attempts: returned ? 4 : 1);
   }
 
-  Future<void> _confirmOrder({bool onReturn = false}) async {
+  Future<void> _confirmOrder({bool onReturn = false, int attempts = 4}) async {
     if (!_current || _checking || (_paying && !onReturn)) return;
     setState(() => _checking = true);
     try {
-      for (var attempt = 0; attempt < 4 && _current; attempt++) {
+      for (var attempt = 0; attempt < attempts && _current; attempt++) {
         final order = await widget.controller.loadGlobalShopOrder(
           widget.orderId,
         );
@@ -245,7 +272,9 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
           setState(() => _message = null);
           break;
         }
-        if (attempt < 3) await Future<void>.delayed(const Duration(seconds: 2));
+        if (attempt + 1 < attempts) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+        }
       }
     } catch (_) {
       if (_current) {
@@ -333,10 +362,9 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
                       OutlinedButton.icon(
                         key: const Key('global-payment-web'),
                         onPressed: _paying || _checking ? null : _payOnWeb,
-                        icon: const Icon(Icons.open_in_browser),
-                        label: Text(uiCopy(context, "在网页商城付款")),
+                        icon: const Icon(Icons.account_balance_wallet_outlined),
+                        label: Text(uiCopy(context, "支付宝网页付款")),
                       ),
-                    Text(uiCopy(context, "请在网页商城登录下单账号，继续支付此订单")),
                   ] else if (_selected == null)
                     Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
@@ -387,7 +415,7 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
                       : _checking
                       ? uiCopy(context, "正在确认订单…")
                       : _selected == null && _webEnabled
-                      ? uiCopy(context, "在网页商城付款")
+                      ? uiCopy(context, "支付宝支付")
                       : uiCopy(context, "确认付款"),
                 ),
               ),
