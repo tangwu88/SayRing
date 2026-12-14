@@ -16,6 +16,7 @@ import '../domain/read_only_health_features.dart';
 import '../domain/u19_health_features.dart';
 import '../domain/module_visibility.dart';
 import '../domain/global_account.dart';
+import '../domain/global_commerce.dart';
 import '../domain/global_care.dart';
 import '../domain/health_report_models.dart';
 import 'global_environment.dart';

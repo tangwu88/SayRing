@@ -12,6 +12,8 @@ class RingCameraPanel extends StatelessWidget {
     required this.takingPhoto,
     required this.saved,
     this.onCapture,
+    this.onSwitchCamera,
+    this.switchCameraLabel,
     this.onRetryCamera,
     this.onReconnect,
     this.onRetrySave,
@@ -24,6 +26,8 @@ class RingCameraPanel extends StatelessWidget {
   final bool remoteReady, takingPhoto, saved;
   final VoidCallback? onCapture, onRetryCamera, onRetrySave, onPhotoSettings;
   final VoidCallback? onReconnect;
+  final VoidCallback? onSwitchCamera;
+  final String? switchCameraLabel;
   final Widget? thumbnail;
   final bool cameraSettingsRequired;
 
@@ -141,13 +145,20 @@ class RingCameraPanel extends StatelessWidget {
           ),
           SizedBox.square(
             dimension: 52,
-            child: Icon(
-              saved
-                  ? Icons.check_circle_outline_rounded
-                  : Icons.photo_library_outlined,
-              color: saved ? SaydianColors.green : SaydianColors.outline,
-              size: 26,
-            ),
+            child: switchCameraLabel != null || onSwitchCamera != null
+                ? IconButton(
+                    key: const Key('camera-switch-lens-button'),
+                    onPressed: takingPhoto ? null : onSwitchCamera,
+                    tooltip: switchCameraLabel ?? uiCopy(context, "切换摄像头"),
+                    icon: const Icon(Icons.cameraswitch_rounded),
+                  )
+                : Icon(
+                    saved
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.photo_library_outlined,
+                    color: saved ? SaydianColors.green : SaydianColors.outline,
+                    size: 26,
+                  ),
           ),
         ],
       ),

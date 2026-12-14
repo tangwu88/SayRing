@@ -39,6 +39,8 @@ abstract interface class GlobalAccountApi {
 
 /// Native, server-signed commerce payments retain UUID order identifiers.
 abstract interface class GlobalShopPaymentApi {
+  Future<Map<String, Object?>> getShopWebCapabilities();
+
   Future<Map<String, Object?>> createGlobalShopPayment({
     required String orderId,
     required String channel,
@@ -1663,14 +1665,34 @@ class GlobalSaydianApiClient extends SaydianApiClient
   }
 
   @override
+  Future<Map<String, Object?>> getShopWebCapabilities() async {
+    // Only the capability probe is public. The authenticated V2 endpoint
+    // below binds a physical order to the current member for both flows.
+    final response = await _performRequest(
+      () => _client
+          .get(_baseUri.resolve(GlobalEnvironment.shopWebCapabilitiesPath))
+          .timeout(const Duration(seconds: 5)),
+    );
+    if (response.statusCode != 200) return const {};
+    final body = commerceMap(jsonDecode(utf8.decode(response.bodyBytes)));
+    if (body['realm'] != 'global' ||
+        commerceMap(body['maintenance'])['readOnly'] != false) {
+      return const {};
+    }
+    return body;
+  }
+
+  @override
   Future<Map<String, Object?>> createGlobalShopPayment({
     required String orderId,
     required String channel,
     required String platform,
     required String idempotencyKey,
   }) async {
-    if (!{'wechat_app', 'alipay_app'}.contains(channel) ||
-        platform != 'android' ||
+    final web =
+        platform == 'h5' &&
+        const {'alipay_wap', 'alipay_page'}.contains(channel);
+    if ((!web && !supportsShopChannel(platform, channel)) ||
         idempotencyKey.trim().length < 8 ||
         idempotencyKey.length > 160) {
       throw const ApiException('请重新选择支付方式');
@@ -2647,10 +2669,17 @@ class _GlobalHttpClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final publicShopProbe =
+        request.method == 'GET' &&
+        request.url.toString() ==
+            '${GlobalEnvironment.origin}${GlobalEnvironment.shopWebCapabilitiesPath}' &&
+        !request.headers.containsKey('Authorization') &&
+        !request.headers.containsKey('Cookie');
     if (request.url.origin != origin.origin ||
         request.url.userInfo.isNotEmpty ||
         (request.url.path != GlobalEnvironment.apiPrefix &&
             !request.url.path.startsWith('${GlobalEnvironment.apiPrefix}/') &&
+            !publicShopProbe &&
             !GlobalEnvironment.allowsSharedCodeAuth(
               request.url,
               origin,

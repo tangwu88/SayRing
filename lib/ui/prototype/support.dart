@@ -68,6 +68,9 @@ class _FeedbackPageState extends State<FeedbackPage> {
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(
             initialValue: _category,
+            isExpanded: true,
+            isDense: false,
+            itemHeight: null,
             decoration: InputDecoration(labelText: context.l10n.issueType),
             items: [
               DropdownMenuItem(

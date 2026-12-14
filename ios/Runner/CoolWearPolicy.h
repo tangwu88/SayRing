@@ -91,6 +91,12 @@ static inline NSNumber *CoolWearUnsigned(id value, NSUInteger maximum) {
     return number && raw >= 0 && raw <= maximum && floor(raw) == raw ? number : nil;
 }
 
+static inline NSNumber *CoolWearChargingFlag(id value) {
+    if ([value isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return value;
+    return CoolWearUnsigned(value, 1);
+}
+
 // SDK DataStruct.h and the supplied CE_K6Protocol parser agree on these names
 // and units. Keep them separate from the ambiguous legacy heartNum protocol.
 static inline NSDictionary *CoolWearRriHrvValues(NSDictionary *sample) {

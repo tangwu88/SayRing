@@ -169,11 +169,12 @@ void main() {
           );
           final health = find.byKey(const Key('registration-analysis-health'));
           final sleep = find.byKey(const Key('registration-analysis-sleep'));
-          expect(tester.widget<CheckboxListTile>(health).value, isFalse);
+          expect(health, findsNothing);
           expect(tester.widget<CheckboxListTile>(sleep).value, isFalse);
-          final acceptHealth =
-              channel == AccountChannel.email && failure == null;
-          if (acceptHealth) await tapKey('registration-analysis-health');
+          expect(
+            find.byKey(const Key('registration-health-ai-use')),
+            findsOneWidget,
+          );
           await tapKey('auth-submit');
           expect(controller.registrations, 0);
           await tapKey('auth-send-code');
@@ -185,11 +186,14 @@ void main() {
                 : '+8613800138000',
           );
           await tester.enterText(find.byKey(const Key('auth-code')), '123456');
+          final acceptSleep =
+              channel == AccountChannel.email && failure == null;
+          if (acceptSleep) await tapKey('registration-analysis-sleep');
           await tapKey('auth-submit');
           expect(controller.registrations, 1);
           expect(
             controller.submittedAnalysis,
-            acceptHealth ? {'health': 'health-v2'} : isEmpty,
+            acceptSleep ? {'sleep': 'sleep-v4'} : isEmpty,
           );
           if (failure != null) {
             expect(health, findsNothing);

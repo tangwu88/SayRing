@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 registerHooks({ resolve(specifier,context,next){return next(specifier.startsWith('.')&&context.parentURL?.endsWith('.ts')&&!/\.[a-z]+$/.test(specifier)?specifier+'.ts':specifier,context);} });
 const { trendWindow,shiftTrendDay,trendRecords,trendFieldNames,trendSeries,trendSummary,spreadChartX,spreadChartPoints,spreadChartIndex,plotSeries,waveformPoints,localDateKey }=await import('../entry/src/main/ets/model/HealthTrend.ts');
@@ -44,6 +45,12 @@ test('daily aggregation skips missing days and activity counters are not added r
   assert.deepEqual(trendSummary(records,[],'步数',units),{name:'步数',unit:'步',count:2,min:600,max:800,average:700,change:undefined});
   const heart=records.map(r=>({...r,metric:'heart',values:[value('心率',r.values[0].value/10)]}));
   assert.deepEqual(trendSeries(heart,'心率','month',units).points.map(p=>p.value),[60,60]);
+});
+test('activity trends omit the medical reference card', () => {
+  const page = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const start = page.indexOf('  WearableMetricContent() {');
+  const trend = page.slice(start, page.indexOf('  HealthRecordContent() {', start));
+  assert.match(trend, /if \(this\.selectedWearableMetric !== 'activity'\) \{\s+this\.StateCard\(\{ title: '趋势仅作日常健康参考'/);
 });
 test('temperature conversion happens before chart and summary while originals survive',()=>{
   const records=[record('a','2026-09-06',[value('体温',36.5,'°C')],'temperature')];

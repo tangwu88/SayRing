@@ -43,17 +43,23 @@ test('owner-scoped iOS recovery continues after empty scans and repeats a fresh 
 });
 
 test('one-shot sleep packets are processed after automatic recovery without a manual sync lock', () => {
+  assert.match(bridge, /if \(historyKey\) \{\s*if \(CoolWearEmptyHistoryCallback\(data\)\) return;/);
   const passive = bridge.slice(bridge.indexOf('- (void)schedulePassiveSleepHistory'), bridge.indexOf('- (void)finalizeSleepBatch:'));
   assert.match(passive, /generation != weakSelf.connectionGeneration/);
-  assert.match(passive, /weakSelf\.historyBatches\[@6\] syncRecords:nil/);
+  assert.match(passive, /weakSelf\.scheduledPassiveSleepBatch != batch/);
+  assert.match(passive, /weakSelf\.historyBatches\[@6\] == batch/);
+  assert.match(passive, /\[weakSelf finalizeSleepBatch:batch syncRecords:nil\]/);
   assert.doesNotMatch(passive, /sendCmdToDevice|pendingSync\s*=/);
   assert.match(bridge, /if \(type.integerValue == 6\) \[self schedulePassiveSleepHistory\]/);
   assert.match(bridge, /for \(NSDictionary \*record in records\) \[self emitPassiveRecord:record\];\s*\[self schedulePassiveSleepHistory\]/);
   assert.match(bridge, /emit:@"capabilitiesUpdated" payload:\[self capabilities\]/);
-  assert.match(bridge, /self.passiveSleepScheduled = NO/);
+  assert.match(bridge, /self\.scheduledPassiveSleepBatch = nil/);
   const finalize = bridge.slice(bridge.indexOf('- (void)finalizeSleepBatch:'), bridge.indexOf('- (void)readBattery'));
-  assert.match(finalize, /\[\[batch status\] isEqual:@"complete"\]/);
+  assert.match(finalize, /CoolWearSettleSleepHistoryBatch\(batch, now\)/);
   assert.match(finalize, /\[self.historyRecords\[record\[@"id"\]\] isEqual:record\]/);
+  assert.match(bridge, /CoolWearHistoryBatchForPacket\(self.historyBatches\[type\]\)/);
+  assert.match(bridge, /CoolWearHistoryBatchForPacket\(self.syncBatches\[type\]\)/);
+  assert.match(bridge, /self\.syncBatches\[@6\]\.settled.*removeObjectForKey:@6/);
 });
 
 test('health monitoring uses complete SDK state and verifies writes with a fresh read', () => {
@@ -90,7 +96,8 @@ test('mapped iOS history remains capability gated and reports per-metric status'
   const policy = read('ios/Runner/CoolWearPolicy.h');
   assert.match(policy, /@"supportsHistorySync": @\(resolved\)/);
   assert.match(bridge, /@"statuses": statuses/);
-  assert.match(bridge, /if \(metric\) \[metrics addObject:metric\]/);
+  assert.match(bridge, /\[types addObjectsFromArray:self\.syncBatches\.allKeys\]/);
+  assert.match(bridge, /CoolWearHistoryReadStatus\(batch, \[self\.syncHistoryEvidence hasEmptyReply:type\]\)/);
   assert.match(bridge, /sync == weakSelf.syncGeneration/);
   assert.match(policy, /@"manualMetrics": manual/);
   assert.match(read('lib/services/app_controller.dart'), /capabilities\?\.supportsHistorySync == false/);
@@ -150,7 +157,8 @@ test('installation-wide recovery and raw health logging are not imported', () =>
   assert.match(diagnostic, /#if DEBUG[\s\S]*NSLog\([\s\S]*#else[\s\S]*#endif/);
   assert.doesNotMatch(diagnostic, /sample\[|values\[|deviceInfo|target|UUID|timestamp|payload|record\[/);
   assert.equal((diagnostic.match(/NSLog\(/g) ?? []).length, 1);
-  const transport = bridge.match(/#if DEBUG\n[^]*?receiveOriginalDataHandler\s*=[^]*?\n#endif/)?.[0];
+  const sdkInit = bridge.slice(bridge.indexOf('- (void)initializeSDK'), bridge.indexOf('NSNotificationCenter *center ='));
+  const transport = sdkInit.match(/#if DEBUG\n[^]*?\n#endif/)?.[0];
   assert.ok(transport);
   assert.match(transport, /data.length < 10/);
   assert.deepEqual([...transport.matchAll(/header\[(\d+)\]/g)].map(match => Number(match[1])), [0, 4, 5]);
@@ -165,9 +173,26 @@ test('installation-wide recovery and raw health logging are not imported', () =>
   assert.equal(bridge.split(eraseLegacyRecovery).length - 1, 1);
   const disable = bridge.slice(bridge.indexOf('- (void)disableVendorRecovery'), bridge.indexOf('- (void)initializeSDK'));
   assert.ok(disable.indexOf(eraseLegacyRecovery) < disable.indexOf('lastConnectUUId = nil'));
-  assert.doesNotMatch(bridge.replace(diagnostic, '').replace(transport, '').replace(eraseLegacyRecovery, ''), /NSLog\(|NSUserDefaults|receiveOriginalDataHandler\s*=|sendOriginalDataHandler\s*=/);
+  assert.equal((bridge.match(/receiveOriginalDataHandler\s*=/g) ?? []).length, 1);
+  assert.equal((bridge.match(/sendOriginalDataHandler\s*=/g) ?? []).length, 1);
+  assert.match(sdkInit, /observeHistoryReadFrame:data inbound:YES/);
+  assert.match(sdkInit, /observeHistoryReadFrame:data inbound:NO/);
+  assert.doesNotMatch(bridge.replace(diagnostic, '').replace(transport, '').replace(eraseLegacyRecovery, ''), /NSLog\(|NSUserDefaults/);
   assert.match(bridge, /lastConnectUUId = nil/);
   assert.match(bridge, /UUIDStr = nil/);
+});
+
+test('empty iOS history data requires a validated reply to an acknowledged current read', () => {
+  const readFrame = bridge.slice(bridge.indexOf('- (void)observeHistoryReadFrame:'), bridge.indexOf('- (void)initializeSDK'));
+  assert.match(readFrame, /connection != self\.connectionGeneration \|\| self\.syncHistoryEvidence != evidence/);
+  assert.match(readFrame, /!self\.pendingSync \|\| !\[self isResolved\] \|\|\s*\(!currentActivity && !\[self\.requiredSyncTypes containsObject:type\]\)/);
+  assert.match(readFrame, /SRActivitySleepMetricAllowed\(metric\)/);
+  assert.match(readFrame, /command == K6_CMD_TYPE_ACK && payloadLength == 1/);
+  assert.match(readFrame, /command == K6_CMD_TYPE_SEND && payloadLength == 0/);
+  assert.match(readFrame, /emptyData && !\[evidence hasAcknowledgedRequest:type\]/);
+  assert.match(readFrame, /acknowledgement && result == ParseAckDataSuccess/);
+  assert.match(readFrame, /emptyData && result == ParseDataSuccess/);
+  assert.doesNotMatch(readFrame, /NSLog\(|writeTo|base64|description/);
 });
 
 test('mixed data is never converted into fake history completion', () => {
@@ -180,11 +205,13 @@ test('mixed data is never converted into fake history completion', () => {
   const history = bridge.slice(bridge.indexOf('NSString *historyKey'), bridge.indexOf('if (type.integerValue == DATA_TYPE_REAL_HRV_METRICS)'));
   assert.doesNotMatch(history, /\[self finishSync\]/);
   assert.match(bridge, /25 \* NSEC_PER_SEC/);
-  assert.match(bridge, /\[weakSelf finalizeSleepHistory\];\s*\[weakSelf publishSyncReception\];\s*\[weakSelf finishSync\]/);
+  assert.match(bridge, /- \(void\)completeHistoryRead \{\s*\[self finalizeSleepHistory\];\s*\[self publishSyncReception\];\s*\[self finishSync\]/);
   assert.match(bridge, /type.integerValue == 6 \? @\[\] : batch.rows.allValues/);
   assert.match(bridge, /if \(!\[metric isEqual:@"sleep"\]\)/);
   const sleep = bridge.slice(bridge.indexOf('- (void)finalizeSleepHistory'), bridge.indexOf('- (void)readBattery'));
-  assert.match(sleep, /\[\[batch status\] isEqual:@"complete"\]/);
+  assert.match(sleep, /CoolWearSettleSleepHistoryBatch\(batch, now\)/);
+  assert.match(history, /\[batch acceptPayload:data key:historyKey\]/);
+  assert.match(history, /\[syncBatch acceptPayload:data key:historyKey\]/);
 });
 
 test('measurement is session guarded and requires a real fresh sample', () => {

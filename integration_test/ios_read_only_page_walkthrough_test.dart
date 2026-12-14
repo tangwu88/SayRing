@@ -98,24 +98,12 @@ void main() {
 
       if (!hasAppShell && mode == 'local') {
         expect(find.byKey(const Key('global-code-login-page')), findsOneWidget);
-        final scrollable = find.byType(Scrollable).first;
-        for (final key in ['code-login-minimum-age', 'code-login-consent']) {
-          final checkbox = find.byKey(Key(key));
-          await tester.scrollUntilVisible(
-            checkbox,
-            240,
-            scrollable: scrollable,
-          );
-          await tester.tap(checkbox);
-          await settle();
-        }
-        final entry = find.byKey(const Key('local-ring-use-entry'));
-        await tester.scrollUntilVisible(entry, 240, scrollable: scrollable);
-        await tester.tap(entry);
-        await settle();
-        expect(controller.isLocalMode, isTrue);
-        expect(controller.isPreviewMode, isFalse);
-        await record('登录页经明确同意进入真实本机模式');
+        expect(find.byKey(const Key('local-ring-use-entry')), findsNothing);
+        expect(find.byKey(const Key('guest-support-entry')), findsNothing);
+        unavailable.add('本机页面走查需要已有本机会话');
+        await record('登录页入口与本机会话前置状态');
+        expect(tester.takeException(), isNull);
+        return;
       }
 
       if (controller.isPreviewMode) {
@@ -154,16 +142,10 @@ void main() {
         expect(find.byKey(const Key('global-code-login-page')), findsOneWidget);
         expect(find.byKey(const Key('code-login-contact')), findsOneWidget);
         expect(find.byKey(const Key('code-login-submit')), findsOneWidget);
-        expect(find.byKey(const Key('local-ring-use-entry')), findsOneWidget);
+        expect(find.byKey(const Key('local-ring-use-entry')), findsNothing);
+        expect(find.byKey(const Key('guest-support-entry')), findsNothing);
         expect(find.byKey(const Key('review-demo-entry')), findsNothing);
         expect(find.text('Say Ring 商城'), findsNothing);
-        await tester.ensureVisible(
-          find.byKey(const Key('local-ring-use-entry')),
-        );
-        await tester.tap(find.byKey(const Key('local-ring-use-entry')));
-        await settle();
-        expect(find.byKey(const Key('code-login-error')), findsOneWidget);
-        expect(find.byKey(const Key('global-code-login-page')), findsOneWidget);
 
         final emailChip = find.text('邮箱').last;
         await tester.ensureVisible(emailChip);
@@ -173,16 +155,17 @@ void main() {
           find.byKey(const Key('code-login-contact')),
         );
         expect(emailField.keyboardType, TextInputType.emailAddress);
-        if (find.byKey(const Key('email-login-mode')).evaluate().isNotEmpty) {
-          expect(find.byKey(const Key('email-login-password')), findsOneWidget);
-          await tester.tap(find.byKey(const Key('email-login-mode')));
-          await settle();
-          expect(find.byKey(const Key('code-login-code')), findsOneWidget);
-          await tester.tap(find.byKey(const Key('email-login-mode')));
-          await settle();
-          expect(find.byKey(const Key('email-login-password')), findsOneWidget);
-        }
-        visited.addAll(const ['只读睡眠/指标/设备/我的', '登录首页与单一本机入口']);
+        expect(find.byKey(const Key('code-login-password')), findsOneWidget);
+        final mode = find.byKey(const Key('code-login-mode'));
+        await tester.ensureVisible(mode);
+        await tester.tap(mode);
+        await settle();
+        expect(find.byKey(const Key('code-login-code')), findsOneWidget);
+        await tester.ensureVisible(mode);
+        await tester.tap(mode);
+        await settle();
+        expect(find.byKey(const Key('code-login-password')), findsOneWidget);
+        visited.addAll(const ['只读睡眠/指标/设备/我的', '登录首页与登录方式切换']);
         expect(tester.takeException(), isNull);
         // Labels only; never print account, profile, or health values into the log.
         // ignore: avoid_print

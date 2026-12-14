@@ -167,7 +167,8 @@ void main() {
         protocolChecks: {'hrv'},
       );
       expect(await fixture.controller.syncDeviceData(), isFalse);
-      expect(fixture.controller.errorMessage, isNotNull);
+      expect(fixture.controller.errorMessage, isNull);
+      expect(fixture.controller.deviceHistoryNeedsRetry, isTrue);
       expect((await fixture.store.recent()).map((r) => r.id), [
         'negotiated-history',
       ]);

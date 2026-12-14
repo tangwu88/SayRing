@@ -6,6 +6,7 @@ import 'package:html/parser.dart' as html;
 import '../l10n/generated/app_localizations.dart';
 import '../l10n/global_locale_controller.dart';
 import '../services/app_controller.dart';
+import 'health_ai_notice.dart';
 
 enum GlobalLegalDocumentType {
   userAgreement('userAgreement', 'say_ring_user_agreement'),
@@ -22,10 +23,12 @@ class GlobalLegalPage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.document,
+    this.showHealthAiUse = false,
   });
 
   final AppController controller;
   final GlobalLegalDocumentType document;
+  final bool showHealthAiUse;
 
   @override
   State<GlobalLegalPage> createState() => _GlobalLegalPageState();
@@ -152,6 +155,14 @@ class _GlobalLegalPageState extends State<GlobalLegalPage> {
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
                   const SizedBox(height: 16),
+                  if (widget.showHealthAiUse) ...[
+                    Text(
+                      healthAiUseTitle(context),
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    Text(healthAiRegistrationText(context)),
+                    const Divider(height: 24),
+                  ],
                   SelectableText(
                     _text!,
                     key: const Key('global-legal-body'),

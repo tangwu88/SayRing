@@ -37,6 +37,7 @@ import '../domain/sleep_timeline.dart';
 import '../domain/sleep_report_view.dart';
 import '../domain/global_account.dart';
 import '../domain/global_commerce.dart';
+import 'global_environment.dart';
 import '../domain/global_care.dart';
 import '../l10n/global_locale_controller.dart';
 import 'api_client.dart';
@@ -45,6 +46,7 @@ import 'cardiovascular_model.dart';
 import '../domain/cardiovascular_health.dart';
 import '../domain/home_health_cards.dart';
 import 'app_payment_bridge.dart';
+import 'shop_web_checkout.dart';
 import 'app_notification_service.dart';
 import 'local_health_store.dart';
 import 'notification_inbox.dart';
@@ -398,6 +400,14 @@ class AppController extends ChangeNotifier {
       wellnessOnly: wellnessOnly,
       healthReadPolicy: readPolicy,
       moduleVisibility: modulePlatform == null ? null : ModuleVisibilityLease(),
+      // Mobile builds include physical-goods checkout. The build can
+      // explicitly opt out; display configuration alone cannot enable it.
+      commerceEnabled: modulePlatform != null
+          ? const bool.fromEnvironment(
+              'SAY_RING_COMMERCE_ENABLED',
+              defaultValue: true,
+            )
+          : const bool.fromEnvironment('SAY_RING_COMMERCE_ENABLED'),
       // The iOS scope remains closed even when a remote flag or old cache is
       // enabled. Other platforms retain the main branch's existing behavior.
       generalAiEnabled:
@@ -705,11 +715,19 @@ class AppController extends ChangeNotifier {
   }
 
   /// A release switch, independent of account state and device capabilities.
-  /// Keep commerce code/data intact; a later upgrade can explicitly enable it.
   final bool _commerceCeiling;
   bool get commerceEnabled =>
       _commerceCeiling &&
       (moduleVisibility?.allows(SayRingModule.mall) ?? true);
+
+  Object? get shopSession =>
+      _disposed || _accountTransitioning || !commerceEnabled || session == null
+      ? null
+      : (
+          session!.accountKey,
+          _sessionGeneration,
+          moduleVisibility?.generationFor(SayRingModule.mall),
+        );
 
   /// A build-time ceiling for general AI, independent of optional sleep AI.
   /// Production defaults closed; reopening requires a reviewed app release.
@@ -864,6 +882,9 @@ class AppController extends ChangeNotifier {
   Future<T> _globalCommerceAccountRequest<T>(
     Future<T> Function(GlobalCommerceApi api) request,
   ) => _moduleRead(SayRingModule.mall, () async {
+    if (!commerceEnabled || _disposed || _accountTransitioning) {
+      throw const FeatureNotConfiguredException('商城暂未开放');
+    }
     final generation = _sessionGeneration;
     final owner = session;
     if (owner == null) {
@@ -882,13 +903,66 @@ class AppController extends ChangeNotifier {
   Future<Map<String, Object?>> loadGlobalCommerceCapabilities() async =>
       _globalCommerceApi.getGlobalCommerceCapabilities();
 
-  // Keep existing iOS purchase ceilings closed. Native checkout is additive
-  // for the Android storefront and never falls back to H5/domestic signing.
+  String get _shopPlatform => kIsWeb
+      ? ''
+      : switch (defaultTargetPlatform) {
+          TargetPlatform.iOS => 'ios',
+          TargetPlatform.android => 'android',
+          _ => '',
+        };
+
   bool get canStartGlobalShopPayment =>
-      !kIsWeb &&
       commerceEnabled &&
-      defaultTargetPlatform == TargetPlatform.android &&
+      _shopPlatform.isNotEmpty &&
       _api is GlobalShopPaymentApi;
+
+  Future<GlobalShopPaymentOptions> loadGlobalShopPaymentOptions({
+    bool includeWeb = false,
+  }) => _globalCommerceAccountRequest((api) async {
+    final caps = GlobalCommerceCapabilities.fromJson(
+      await api.getGlobalCommerceCapabilities(),
+    );
+    final host = _paymentBridge;
+    final platform = _shopPlatform;
+    if (!canStartGlobalShopPayment ||
+        !caps.acceptsOrders ||
+        (platform == 'ios' && !caps.acceptsChinaOrders)) {
+      return GlobalShopPaymentOptions(caps);
+    }
+    // Resolve the device and the server before reserving a payment channel.
+    // An active App payment cannot safely be converted to a WAP payment.
+    if (host is! ShopPaymentHost) return GlobalShopPaymentOptions(caps);
+    final nativeChannels = <String>{};
+    for (final channel in ['alipay_app', 'wechat_app']) {
+      if (!supportsShopChannel(platform, channel) ||
+          !caps.offers(channel, platform)) {
+        continue;
+      }
+      try {
+        if (await (host as ShopPaymentHost).canStartShopPayment(channel)) {
+          nativeChannels.add(channel);
+        }
+      } catch (_) {
+        // Older or incomplete native integration. Check the storefront below.
+      }
+    }
+    var browser = GlobalCommerceCapabilities.unavailable;
+    if (caps.acceptsChinaOrders && (nativeChannels.isEmpty || includeWeb)) {
+      try {
+        browser = GlobalCommerceCapabilities.fromJson(
+          await (_api as GlobalShopPaymentApi).getShopWebCapabilities(),
+        );
+      } catch (_) {
+        // An offline storefront must never make an order payable.
+      }
+    }
+    return GlobalShopPaymentOptions(
+      caps,
+      platform: platform,
+      nativeChannels: nativeChannels,
+      browser: browser,
+    );
+  });
 
   bool _globalShopPaymentLaunching = false;
 
@@ -896,6 +970,24 @@ class AppController extends ChangeNotifier {
     required String orderId,
     required AppPaymentProvider provider,
     required String idempotencyKey,
+  }) => _launchShopPayment(
+    orderId: orderId,
+    provider: provider,
+    idempotencyKey: idempotencyKey,
+  );
+
+  Future<void> openGlobalShopWebPayment(
+    String orderId, {
+    required Future<void> Function(ShopWebCheckout) open,
+  }) async {
+    await _launchShopPayment(orderId: orderId, openWeb: open);
+  }
+
+  Future<AppPaymentResult?> _launchShopPayment({
+    required String orderId,
+    AppPaymentProvider? provider,
+    String? idempotencyKey,
+    Future<void> Function(ShopWebCheckout)? openWeb,
   }) async {
     final owner = session;
     final generation = _sessionGeneration;
@@ -920,45 +1012,49 @@ class AppController extends ChangeNotifier {
     }
     _globalShopPaymentLaunching = true;
     try {
-      final caps = GlobalCommerceCapabilities.fromJson(
-        await loadGlobalCommerceCapabilities(),
+      final options = await loadGlobalShopPaymentOptions(
+        includeWeb: provider == null,
       );
       requireCurrent();
-      final channel = provider == AppPaymentProvider.wechat
-          ? 'wechat_app'
-          : 'alipay_app';
-      final enabled = caps.paymentChannels.any(
-        (item) =>
-            item['channel'] == channel &&
-            item['enabled'] == true &&
-            item['environments'] is List &&
-            (item['environments'] as List).contains('android'),
-      );
-      if (caps.readOnly || !caps.checkoutEnabled || !enabled) {
+      if (!options.canCheckout) {
         throw const ApiException('当前支付方式暂不可用，请稍后再试');
       }
       final order = await loadGlobalShopOrder(orderId);
       requireCurrent();
-      if (order['id'] != orderId ||
-          order['status'] != 'PENDING_PAYMENT' ||
-          commerceCents(order['payableCents']) == null ||
-          commerceCents(order['payableCents'])! <= 0 ||
-          order['readOnly'] == true ||
-          order['allowedActions'] is! List ||
-          !(order['allowedActions'] as List).contains('PAY')) {
+      if (!payableShopOrder(order, orderId) ||
+          order['currency'] != options.capabilities.currency) {
         throw const ApiException('订单状态已更新，请刷新后查看');
       }
+      final channel = switch (provider) {
+        AppPaymentProvider.wechat => 'wechat_app',
+        AppPaymentProvider.alipay => 'alipay_app',
+        null => options.webChannel(order),
+      };
+      if (channel == null ||
+          (provider != null && !options.allowsNative(channel, order)) ||
+          (provider == null &&
+              (openWeb == null ||
+                  GlobalEnvironment.shopWebOrder(orderId) == null))) {
+        throw const ApiException('当前支付方式暂不可用，请稍后再试');
+      }
+      final platform = provider == null ? 'h5' : options.platform;
+      // The web shop and the app must reuse the same payment on retry.
+      final key = provider == null
+          ? 'commerce-payment:$orderId:$channel'
+          : idempotencyKey!;
       final payment = await (_api as GlobalShopPaymentApi)
           .createGlobalShopPayment(
             orderId: orderId,
             channel: channel,
-            platform: 'android',
-            idempotencyKey: idempotencyKey,
+            platform: platform,
+            idempotencyKey: key,
           );
       requireCurrent();
       if (payment['businessType'] != 'commerce_order' ||
           payment['businessId'] != orderId ||
           payment['channel'] != channel ||
+          (payment.containsKey('platform') &&
+              payment['platform'] != platform) ||
           payment['status'] != 'pending' ||
           payment['currency'] != order['currency'] ||
           commerceCents(payment['amountCents']) == null ||
@@ -967,6 +1063,15 @@ class AppController extends ChangeNotifier {
         throw const ApiException('付款信息已更新，请刷新订单后重试');
       }
       // Only dispatch a signed invoke payload for this owner/order/amount.
+      if (provider == null) {
+        final checkout = ShopWebCheckout.fromPayment(payment);
+        if (checkout == null) {
+          throw const ApiException('付款信息已更新，请刷新订单后重试');
+        }
+        await openWeb!(checkout);
+        requireCurrent();
+        return null;
+      }
       if (provider == AppPaymentProvider.wechat) {
         final signed = AppPaymentPayloadParser.wechat(payment['invoke']);
         if (signed.isEmpty) throw const ApiException('暂时无法发起微信支付，请稍后重试');
@@ -2169,6 +2274,7 @@ class AppController extends ChangeNotifier {
   bool _homeHealthCardsSaving = false;
   int _homeHealthCardsRevision = 0;
   String get homeHealthCardOwner => _healthOwnerFor(session);
+  String get ringExperienceOwner => '$homeHealthCardOwner:$_sessionGeneration';
 
   List<HealthMetric> get homeHealthCardMetrics =>
       (isWellnessOnly
@@ -4567,6 +4673,14 @@ class AppController extends ChangeNotifier {
         (record.sleepTimeline == null ||
             matchesTarget(record.sleepTimeline!.deviceId));
 
+    void recordReadFailure(String message, {String? status}) {
+      _deviceSyncErrorMessage = message;
+      // Incomplete history stays eligible for another read. Only an
+      // actionable failure from an explicit refresh gets on-screen feedback.
+      syncStatus = initial ? '' : status ?? '';
+      if (syncStatus.isNotEmpty) errorMessage = message;
+    }
+
     final generation = ++_deviceSyncGeneration;
     // Any actual new read (including a user's retry) supersedes old evidence.
     _coolWearCapabilityHistoryRetry = null;
@@ -4790,22 +4904,21 @@ class AppController extends ChangeNotifier {
         'partial' => '血压记录尚未读完，可稍后再次同步',
         _ => null,
       };
-      if (watchSync?.complete == false && records.isNotEmpty) {
+      if (receivedRecords is WearableSyncResult &&
+          !receivedRecords.confirmedRanges &&
+          records.isNotEmpty) {
         unawaited(synchronizeCloud());
       }
       // History imports never create current physiological notifications.
       if (_sleepReadFailedDuringSync) {
-        syncStatus = '已保留读到的记录，部分睡眠数据读取失败';
-        _deviceSyncErrorMessage = '部分睡眠数据读取失败，已有记录已保留，请稍后重试';
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure(
+          '部分睡眠数据读取失败，已有记录已保留，请稍后重试',
+          status: '已保留读到的记录，部分睡眠数据读取失败',
+        );
       } else if (rejectedDevice) {
-        syncStatus = records.isEmpty ? '未能确认数据来源' : '已更新 ${records.length} 条';
-        _deviceSyncErrorMessage = '部分记录与当前戒指不匹配，请重新同步';
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure('部分记录与当前戒指不匹配，请重新同步', status: '未能确认数据来源');
       } else if (bloodPressureIssue != null) {
-        syncStatus = bloodPressureIssue;
-        _deviceSyncErrorMessage = bloodPressureIssue;
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure(bloodPressureIssue, status: bloodPressureIssue);
       } else if (receivedRecords is WearableSyncResult &&
           receivedRecords.confirmedRanges &&
           receivedRecords.protocolChecks.isNotEmpty) {
@@ -4817,20 +4930,7 @@ class AppController extends ChangeNotifier {
         succeeded = true;
       } else if (receivedRecords is WearableSyncResult &&
           !receivedRecords.complete) {
-        if (records.isNotEmpty &&
-            receivedRecords.statuses.values.contains('current')) {
-          syncStatus = '活动已更新，历史同步未完成';
-          _deviceSyncErrorMessage = '活动已更新，历史同步未完成';
-        } else if (receivedRecords.partial) {
-          syncStatus = records.isEmpty ? '部分数据未同步' : '已更新 ${records.length} 条';
-          _deviceSyncErrorMessage = records.isEmpty
-              ? '同步未完成，可稍后重试'
-              : '已保存 ${records.length} 条，可稍后再次同步';
-        } else {
-          syncStatus = '同步未完成';
-          _deviceSyncErrorMessage = '同步未完成，可稍后重试';
-        }
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure('部分历史记录待补读');
       } else {
         final readNotice = !initial
             ? bloodPressureStatus == 'no_data'
@@ -4931,15 +5031,12 @@ class AppController extends ChangeNotifier {
           if (!_isDeviceSyncCurrent(generation, deviceId, sessionGeneration)) {
             return false;
           }
-          syncStatus = '已更新 ${records.length} 条';
-          _deviceSyncErrorMessage = '已更新 ${records.length} 条，同步未完成，可稍后重试';
-          errorMessage = _deviceSyncErrorMessage;
+          recordReadFailure('部分历史记录待补读');
+          unawaited(synchronizeCloud());
           return false;
         }
         if (rejectedDevice) {
-          syncStatus = '已忽略其他设备数据';
-          _deviceSyncErrorMessage = '收到其他设备数据，已忽略';
-          errorMessage = _deviceSyncErrorMessage;
+          recordReadFailure('收到其他设备数据，已忽略', status: '未能确认数据来源');
           return false;
         }
       }
@@ -4949,15 +5046,13 @@ class AppController extends ChangeNotifier {
         return false;
       }
       if (error.code == 'COOLWEAR_SYNC_TIMEOUT') {
-        syncStatus = '戒指数据读取超时';
-        _deviceSyncErrorMessage = '未收到戒指的完整数据，请稍后重试';
-        errorMessage = _deviceSyncErrorMessage;
+        recordReadFailure('未收到戒指的完整数据，请稍后重试', status: '戒指数据读取超时');
         return false;
       }
-      syncStatus = '设备已连接，${initial ? '首次数据同步失败' : '历史数据同步失败'}';
-      _deviceSyncErrorMessage =
-          '设备已连接，但${_wearableErrorMessage(error, fallback: initial ? '首次数据同步失败' : '历史数据同步失败')}';
-      errorMessage = _deviceSyncErrorMessage;
+      recordReadFailure(
+        '设备已连接，但${_wearableErrorMessage(error, fallback: '数据读取失败，请稍后重试')}',
+        status: '数据读取失败',
+      );
     } catch (error, stack) {
       if (!_isDeviceSyncCurrent(generation, deviceId, sessionGeneration)) {
         return false;
@@ -4979,9 +5074,7 @@ class AppController extends ChangeNotifier {
           '[DeviceSync] ${error.runtimeType}\n${stack.toString().split('\n').take(4).join('\n')}',
         );
       }
-      syncStatus = '设备已连接，${initial ? '首次数据同步失败' : '历史数据同步失败'}';
-      _deviceSyncErrorMessage = '设备已连接，但数据读取失败，请稍后重试';
-      errorMessage = _deviceSyncErrorMessage;
+      recordReadFailure('设备已连接，但数据读取失败，请稍后重试', status: '数据读取失败');
     } finally {
       if (!idle.isCompleted) idle.complete();
       if (!succeeded &&
@@ -6371,7 +6464,11 @@ class AppController extends ChangeNotifier {
     }
     if (!stillCurrent()) return;
     sportRecords = localRecords;
-    if (device == null || !includeDevice || _firstRingBindingPending) {
+    if (device == null ||
+        !includeDevice ||
+        _firstRingBindingPending ||
+        (device.sdkSource == WearableSdkSource.coolwear &&
+            defaultTargetPlatform == TargetPlatform.iOS)) {
       if (includeDevice) {
         _sportHistoryReadScope = (generation, deviceId);
         _sportHistoryReadStatus = SportHistoryReadStatus.idle;
@@ -6383,11 +6480,27 @@ class AppController extends ChangeNotifier {
     _sportHistoryReadStatus = SportHistoryReadStatus.reading;
     notifyListeners();
     try {
+      // Android CoolWear can join the health transfer. Other readers wait
+      // for the active history read to release the device command queue.
+      if (!_usesCoolWearAndroid) await _deviceSyncIdle?.future;
+      if (!stillCurrent()) return;
+      if (_startingSport != null || activeSport != null) {
+        _sportHistoryReadStatus = SportHistoryReadStatus.idle;
+        notifyListeners();
+        return;
+      }
       List<SportRecord> records;
       bool partial = false;
       try {
         records = await _wearable.readSportRecords();
       } on PlatformException catch (error) {
+        if (error.code == 'SPORT_UNSUPPORTED') {
+          if (stillCurrent()) {
+            _sportHistoryReadStatus = SportHistoryReadStatus.idle;
+            notifyListeners();
+          }
+          return;
+        }
         if (error.code != 'COOLWEAR_SYNC_TIMEOUT') rethrow;
         partial = true;
         records = [];
@@ -6563,11 +6676,13 @@ class AppController extends ChangeNotifier {
         partialRead = true;
       }
       if (!isCurrent()) return;
-      deviceSettingsStatus = settings.isEmpty && !heartRateWarningSupported
-          ? '当前戒指未提供可设置的健康检测项目'
-          : partialRead
-          ? '主要设置已读取，部分项目可稍后刷新'
-          : '设置已同步';
+      if (settings.isEmpty && !heartRateWarningSupported) {
+        deviceSettingsStatus = partialRead
+            ? '读取戒指设置失败，请点击重试'
+            : '当前戒指未提供可设置的健康检测项目';
+      } else {
+        deviceSettingsStatus = partialRead ? '主要设置已读取，部分项目可稍后刷新' : '设置已同步';
+      }
     } on PlatformException catch (error) {
       if (!isCurrent()) return;
       deviceSettingsStatus = autoMeasureSettings.isEmpty
@@ -10119,10 +10234,11 @@ class AppController extends ChangeNotifier {
         errorMessage = '收到无法识别的设备数据';
       }
     } else if (event.type == 'healthDataReady') {
-      if (connectedDevice != null &&
+      final device = connectedDevice;
+      if (device != null &&
           _connectedDeviceSessionGeneration == _sessionGeneration &&
           !isDeviceHistorySyncing) {
-        unawaited(syncDeviceData());
+        unawaited(_syncInitialDeviceData(device.id));
       }
     } else if (event.type == 'measurementProgress') {
       if (!_matchesActiveMeasurementEvent(event.payload)) return;

@@ -56,6 +56,9 @@ PODS:
     - SQLCipher/common
   - url_launcher_ios (0.0.1):
     - Flutter
+  - webview_flutter_wkwebview (0.0.1):
+    - Flutter
+    - FlutterMacOS
   - WechatOpenSDK-XCFramework (2.0.7)
   - yc_product_plugin (0.0.1):
     - Flutter
@@ -82,6 +85,7 @@ DEPENDENCIES:
   - share_plus (from `.symlinks/plugins/share_plus/ios`)
   - sqflite_sqlcipher (from `.symlinks/plugins/sqflite_sqlcipher/ios`)
   - url_launcher_ios (from `.symlinks/plugins/url_launcher_ios/ios`)
+  - webview_flutter_wkwebview (from `.symlinks/plugins/webview_flutter_wkwebview/darwin`)
   - WechatOpenSDK-XCFramework (= 2.0.7)
   - yc_product_plugin (from `.symlinks/plugins/yc_product_plugin/ios`)
 
@@ -132,6 +136,8 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/sqflite_sqlcipher/ios"
   url_launcher_ios:
     :path: ".symlinks/plugins/url_launcher_ios/ios"
+  webview_flutter_wkwebview:
+    :path: ".symlinks/plugins/webview_flutter_wkwebview/darwin"
   yc_product_plugin:
     :path: ".symlinks/plugins/yc_product_plugin/ios"
 
@@ -160,6 +166,7 @@ SPEC CHECKSUMS:
   sqflite_sqlcipher: 1c9c7ceb30cb65dab28712cb2110fdf39b37311c
   SQLCipher: eb79c64049cb002b4e9fcb30edb7979bf4706dfc
   url_launcher_ios: bb13df5870e8c4234ca12609d04010a21be43dfa
+  webview_flutter_wkwebview: 29eb20d43355b48fe7d07113835b9128f84e3af4
   WechatOpenSDK-XCFramework: 5df9b250e9839dcc306ad8b00f46822eead1ed47
   yc_product_plugin: 558944e7ba33c64fc788e54cb27e5b139534d236
   ZIPFoundation: b1f0de4eed33e74a676f76e12559ab6b75990197

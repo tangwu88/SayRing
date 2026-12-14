@@ -47,7 +47,7 @@ void main() {
     expect(find.byKey(const Key('code-login-submit')), findsOneWidget);
     await tester.tap(find.text('邮箱').first);
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('email-login-password')), findsOneWidget);
+    expect(find.byKey(const Key('code-login-password')), findsOneWidget);
 
     for (final label in ['用户协议', '隐私政策']) {
       final link = find.widgetWithText(TextButton, label);
@@ -61,7 +61,7 @@ void main() {
       await tester.pumpAndSettle(const Duration(seconds: 2));
     }
 
-    final register = find.byKey(const Key('code-login-register'));
+    final register = find.byKey(const Key('code-login-create'));
     await reveal(register);
     await tester.tap(register);
     await tester.pumpAndSettle(const Duration(seconds: 2));
@@ -94,7 +94,8 @@ void main() {
     await tester.tap(back);
     await tester.pumpAndSettle(const Duration(seconds: 2));
     expect(find.byKey(const Key('global-code-login-page')), findsOneWidget);
-    expect(find.byKey(const Key('local-ring-use-entry')), findsOneWidget);
+    expect(find.byKey(const Key('local-ring-use-entry')), findsNothing);
+    expect(find.byKey(const Key('guest-support-entry')), findsNothing);
     expect(find.byKey(const Key('global-wechat-login')), findsNothing);
     await binding.takeScreenshot('sayring-ios-login-20261002');
     expect(controller.session?.accountKey, ownerBefore);

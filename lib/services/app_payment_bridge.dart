@@ -140,10 +140,23 @@ abstract interface class AppPaymentBridge {
   Future<AppPaymentResult> startAlipay(String signedOrder);
 }
 
-class MethodChannelAppPaymentBridge implements AppPaymentBridge {
+/// Kept separate from digital purchases and from the order-signing API.
+abstract interface class ShopPaymentHost {
+  Future<bool> canStartShopPayment(String channel);
+}
+
+class MethodChannelAppPaymentBridge
+    implements AppPaymentBridge, ShopPaymentHost {
   const MethodChannelAppPaymentBridge();
 
   static const _channel = MethodChannel('cc.saidian/app_payments');
+
+  @override
+  Future<bool> canStartShopPayment(String channel) async =>
+      await _channel
+          .invokeMethod<bool>('canStartShopPayment', channel)
+          .timeout(const Duration(seconds: 2)) ==
+      true;
 
   @override
   Future<void> startWechat(Map<String, Object?> signedParameters) async {

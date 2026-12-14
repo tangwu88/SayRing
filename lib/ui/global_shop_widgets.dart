@@ -91,6 +91,21 @@ class GlobalShopRetry extends StatelessWidget {
   );
 }
 
+String globalShopOrderingNotice(
+  BuildContext context,
+  AppController controller,
+  GlobalCommerceCapabilities capabilities,
+) {
+  if (capabilities.readOnly) return uiCopy(context, "商城维护中，请稍后再试");
+  if (capabilities == GlobalCommerceCapabilities.unavailable) {
+    return context.l10n.serviceUnavailable;
+  }
+  if (!capabilities.checkoutEnabled) return context.l10n.marketUnavailable;
+  return controller.commerceEnabled
+      ? context.l10n.paymentUnavailable
+      : uiCopy(context, "当前版本仅支持浏览商品");
+}
+
 class GlobalShopNotice extends StatelessWidget {
   const GlobalShopNotice({required this.text, this.icon, super.key});
 

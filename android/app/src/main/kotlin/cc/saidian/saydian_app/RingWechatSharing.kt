@@ -77,7 +77,8 @@ internal object RingWechatLinkPolicy {
                     Regex("^[A-HJ-NP-Z2-9]{20}$").matches(uri.rawFragment.orEmpty())
                 "/global/saidian-mall/" -> uri.rawQuery == null &&
                     Regex("^/pages/product/index\\?id=[A-Za-z0-9_-]{1,180}$").matches(uri.rawFragment.orEmpty())
-                else -> false
+                else -> uri.rawQuery == null && uri.rawFragment == null &&
+                    Regex("^/global/say-ring/product/[A-Za-z0-9_-]{1,180}$").matches(uri.rawPath)
             } &&
             link.length <= 2048
     }

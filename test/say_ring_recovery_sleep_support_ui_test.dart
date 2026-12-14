@@ -149,6 +149,9 @@ class _UiController extends Fake implements AppController {
   Session? get session => currentSession;
 
   @override
+  String get homeHealthCardOwner => currentSession?.accountKey ?? 'guest';
+
+  @override
   bool get isGlobalEdition => globalEdition;
   @override
   bool get sleepAiEnabled => false;

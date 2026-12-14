@@ -177,7 +177,7 @@ void main() {
   );
 
   test(
-    'history failure retains early activity without claiming full success',
+    'background history failure retains early activity without a prompt',
     () async {
       final state = await setup();
       state.ring.history = Completer<List<HealthRecord>>();
@@ -193,8 +193,9 @@ void main() {
       await _settle();
       expect((await state.store.recent()).single.id, preview.id);
       expect(state.controller.isDeviceSyncing, isFalse);
-      expect(state.controller.syncStatus, contains('失败'));
-      expect(state.controller.errorMessage, contains('超时'));
+      expect(state.controller.syncStatus, isEmpty);
+      expect(state.controller.errorMessage, isNull);
+      expect(state.controller.deviceHistoryNeedsRetry, isTrue);
     },
   );
 

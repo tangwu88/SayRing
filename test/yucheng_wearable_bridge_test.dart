@@ -46,6 +46,43 @@ void main() {
     },
   );
 
+  test(
+    'W8 monitoring reads closed and open states and keeps its actual interval',
+    () async {
+      final client = _W8MonitoringClient();
+      final bridge = YuchengWearableBridge(
+        client: client,
+        activitySleepOnly: true,
+        initialHealthSettleDelay: Duration.zero,
+        savedDeviceStore: _MemoryYuchengSavedDeviceStore(),
+      );
+      await bridge.scanDevices();
+      await bridge.connect('YC-01', profile: _profile);
+      final caps = await bridge.getCapabilities();
+      expect(caps.integratedFeatures, contains(DeviceFeature.healthMonitoring));
+      await expectLater(
+        bridge.setAutoMeasureSetting('heartRate', true),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(await bridge.readAutoMeasureSettings(), {'heartRate': false});
+      expect(
+        (await bridge.readAutoMeasureIntervals())['heartRate']?.minutes,
+        15,
+      );
+      await bridge.setAutoMeasureSetting('heartRate', true);
+      expect(client.lastWrite, ('YC-01', true, 15));
+      expect(await bridge.readAutoMeasureSettings(), {'heartRate': true});
+      client.setting = null;
+      expect(await bridge.readAutoMeasureSettings(), isEmpty);
+      expect(await bridge.readAutoMeasureIntervals(), isEmpty);
+      await expectLater(
+        bridge.setAutoMeasureSetting('heartRate', true),
+        throwsA(isA<PlatformException>()),
+      );
+      await bridge.disconnect();
+    },
+  );
+
   test('W8 manual pressure and ECG retain genuine SDK payloads', () async {
     final client = _W8EcgClient();
     final bridge = YuchengWearableBridge(
@@ -724,6 +761,35 @@ const _profile = WearableUserProfile(
   age: 30,
   targetSteps: 10000,
 );
+
+class _W8MonitoringClient extends _FakeYuchengClient
+    implements YuchengMonitoringClient {
+  _W8MonitoringClient()
+    : super(
+        modelName: 'W8 Ultra-R',
+        scannedName: 'W8 Ultra-R 7372',
+        capabilityFlags: const {
+          'isSupportHeartRate': true,
+          'hasMonitoringReadback': true,
+        },
+      );
+  YuchengMonitoringSetting? setting = (enabled: false, minutes: 15);
+  (String, bool, int)? lastWrite;
+
+  @override
+  Future<YuchengMonitoringSetting?> readMonitoring(String deviceId) async =>
+      setting;
+
+  @override
+  Future<void> writeMonitoring(
+    String deviceId,
+    bool enabled,
+    int minutes,
+  ) async {
+    lastWrite = (deviceId, enabled, minutes);
+    setting = (enabled: enabled, minutes: minutes);
+  }
+}
 
 class _W8EcgClient extends _FakeYuchengClient implements YuchengEcgClient {
   _W8EcgClient()

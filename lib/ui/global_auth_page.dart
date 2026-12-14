@@ -15,6 +15,7 @@ import 'brand_assets.dart';
 import 'widgets/adaptive_action_pair.dart';
 import 'widgets/auth_consent_feedback.dart';
 import 'global_legal_page.dart';
+import 'health_ai_notice.dart';
 
 enum _AuthMode { signIn, signUp, reset }
 
@@ -59,6 +60,13 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
   bool _ageConfirmed = false;
   bool _obscured = true;
   final _registrationAnalysis = <String>{};
+  Map<String, RegistrationAnalysisNotice> get _optionalAnalyses => {
+    for (final entry
+        in (_capabilities?.registrationAnalysis ??
+                const <String, RegistrationAnalysisNotice>{})
+            .entries)
+      if (entry.key == 'sleep' || entry.key == 'cycle') entry.key: entry.value,
+  };
 
   AppLocalizations get l => AppLocalizations.of(context)!;
   bool get _chinese => Localizations.localeOf(context).languageCode == 'zh';
@@ -302,8 +310,7 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
               analysisConsentVersions: {
                 if (_mode == _AuthMode.signUp)
                   for (final scope in _registrationAnalysis)
-                    if (_capabilities?.registrationAnalysis[scope]
-                        case final notice?)
+                    if (_optionalAnalyses[scope] case final notice?)
                       scope: notice.version,
               },
             );
@@ -350,8 +357,13 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
   Future<void> _openLegal(GlobalLegalDocumentType document) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            GlobalLegalPage(controller: widget.controller, document: document),
+        builder: (_) => GlobalLegalPage(
+          controller: widget.controller,
+          document: document,
+          showHealthAiUse:
+              _mode == _AuthMode.signUp &&
+              document == GlobalLegalDocumentType.privacyPolicy,
+        ),
       ),
     );
     // The published version may change while reading; refresh it and require
@@ -360,8 +372,6 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
   }
 
   String _analysisLabel(String scope) => switch (scope) {
-    'health' =>
-      _chinese ? '心血管及健康报告 AI' : 'Cardiovascular and health report AI',
     'sleep' => _chinese ? '睡眠 AI' : 'Sleep AI',
     _ => _chinese ? '周期 AI' : 'Cycle AI',
   };
@@ -722,13 +732,18 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                           ),
                         ],
                       ),
+                      if (_mode == _AuthMode.signUp)
+                        Text(
+                          healthAiRegistrationText(context),
+                          key: const Key('registration-health-ai-use'),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
                       if (_mode == _AuthMode.signUp &&
-                          (_capabilities?.registrationAnalysis.isNotEmpty ??
-                              false)) ...[
+                          _optionalAnalyses.isNotEmpty) ...[
                         Text(
                           _chinese
-                              ? '健康 AI 分析（可选）'
-                              : 'Health AI analysis (optional)',
+                              ? '睡眠和周期分析权限（可选）'
+                              : 'Sleep and cycle analysis permissions (optional)',
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
                         Text(
@@ -736,8 +751,7 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                               ? '所选项目会在你主动生成报告时将相关健康摘要交给说明中列明的 AI 服务。'
                               : 'When you request a report, the selected features send relevant health summaries to the AI service named in the notice.',
                         ),
-                        for (final entry
-                            in _capabilities!.registrationAnalysis.entries)
+                        for (final entry in _optionalAnalyses.entries)
                           Row(
                             children: [
                               Expanded(

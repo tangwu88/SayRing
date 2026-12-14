@@ -276,6 +276,49 @@ void main() {
     },
   );
 
+  for (final (metric, locale, showsReference) in [
+    (HealthMetric.steps, const Locale('zh'), false),
+    (HealthMetric.distance, const Locale('en'), false),
+    (HealthMetric.calories, const Locale('zh'), false),
+    (HealthMetric.heartRate, const Locale('zh'), true),
+  ]) {
+    testWidgets(
+      '${metric.wireName} trend medical footer is ${showsReference ? 'visible' : 'absent'}',
+      (tester) async {
+        final store = MemoryHealthStore();
+        final controller = _Controller(store);
+        if (metric == HealthMetric.steps) {
+          await store.upsert([_record('saved-steps', metric, 1234, _today())]);
+        }
+        await _mount(
+          tester,
+          controller,
+          width: 332,
+          textScale: 2,
+          locale: locale,
+          page: metric == HealthMetric.steps
+              ? SportOverviewPage(controller: controller)
+              : HealthTrendPage(controller: controller, metric: metric),
+        );
+        await tester.pumpAndSettle();
+        final reference = find.byKey(const Key('health-trend-reference'));
+        if (metric == HealthMetric.steps) {
+          expect(reference, findsNothing);
+          await tester.tap(find.byKey(const Key('home-activity-rings')));
+          await tester.pumpAndSettle();
+        }
+        final trend = find.byKey(Key('health-trend-${metric.wireName}'));
+        final list = tester.state<ScrollableState>(
+          find.descendant(of: trend, matching: find.byType(Scrollable)).first,
+        );
+        list.position.jumpTo(list.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(reference, showsReference ? findsOneWidget : findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   const ring = DeviceInfo(
     id: 'coolwear:qa-saved-only',
     name: 'SD-RING-R7 Ultra',
