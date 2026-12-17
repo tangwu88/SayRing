@@ -319,6 +319,10 @@ void main() {
           const DeviceInfo(id: 'veepoo:sample', name: 'W9S'),
           sleep: true,
         ),
+        'u19-home': await watchHome(
+          const DeviceInfo(id: 'urion:sample', name: 'U19S'),
+          sleep: true,
+        ),
         'watch-activity-home': await watchHome(
           const DeviceInfo(id: 'yucheng:limited', name: 'W8'),
           sleep: false,

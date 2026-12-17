@@ -2364,15 +2364,12 @@ class AppController extends ChangeNotifier {
   bool get showHomeSleepOverview {
     final device = connectedDevice ?? rememberedDevice;
     if (device == null) return canOpenSleepOverview;
-    // Some watches advertise only a generic name and report the model later.
-    // Use the model to identify the watch, never to grant a sleep capability.
-    final isWatch =
-        device.isWatch ||
-        WearableSdkSource.watchFamilyForName(device.model ?? '') ==
+    // W8/W9 can advertise a generic name and provide the model separately.
+    // U19 uses the Urion watch route. Only hide the standalone home card.
+    return canOpenSleepOverview &&
+        !device.isWatch &&
+        WearableSdkSource.watchFamilyForName(device.model ?? '') !=
             device.sdkSource;
-    if (!isWatch) return canOpenSleepOverview;
-    return deviceCapabilityState == DeviceCapabilityState.ready &&
-        shouldShowHealthMetric(HealthMetric.sleep);
   }
 
   bool get canBrowseSavedActivity =>

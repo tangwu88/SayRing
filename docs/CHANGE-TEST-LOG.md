@@ -1,5 +1,7 @@
 # 修改与测试记录索引
 
+- [2026-12-18 Say Ring 1.0.21（1386）W8、W9、U19 系列隐藏首页睡眠概览及 W8 真机确认](SAY-RING-WATCH-HOME-1386-20261218.md)
+
 - [2026-12-17 Say Ring 1.0.21（1385）按手表能力显示睡眠概览、切换设备隔离与商城直达](SAY-RING-DEVICE-HOME-1385-20261217.md)
 
 - [2026-12-17 Say Ring 1.0.21（1384）双端与自有网页界面改版，本地构建及验收边界](SAY-RING-EXPERIENCE-20261217.md) · [逐页验收索引](SAY-RING-EXPERIENCE-COVERAGE-20261217.md)
