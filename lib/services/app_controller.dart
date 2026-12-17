@@ -2282,8 +2282,16 @@ class AppController extends ChangeNotifier {
   Map<HealthMetric, HealthRecord> get latestByMetric {
     final result = <HealthMetric, HealthRecord>{};
     final policy = healthReleasePolicy;
+    final sleepDeviceId = (connectedDevice ?? rememberedDevice)?.id;
     for (final record in healthRecords) {
       if (!policy.allowsMetric(record.metric)) continue;
+      // Match loadLatestSleepDay even while the shared recent cache still
+      // contains a different device's last night after a switch.
+      if (record.metric == HealthMetric.sleep &&
+          sleepDeviceId != null &&
+          record.deviceId != sleepDeviceId) {
+        continue;
+      }
       if (policy.hasWatchMeasurementScope &&
           WellnessReleasePolicy.watchMeasurementMetrics.contains(
             record.metric,
@@ -2356,10 +2364,15 @@ class AppController extends ChangeNotifier {
   bool get showHomeSleepOverview {
     final device = connectedDevice ?? rememberedDevice;
     if (device == null) return canOpenSleepOverview;
-    final source = device.sdkSource;
-    return canOpenSleepOverview &&
-        WearableSdkSource.watchFamilyForName(device.name) != source &&
-        WearableSdkSource.watchFamilyForName(device.model ?? '') != source;
+    // Some watches advertise only a generic name and report the model later.
+    // Use the model to identify the watch, never to grant a sleep capability.
+    final isWatch =
+        device.isWatch ||
+        WearableSdkSource.watchFamilyForName(device.model ?? '') ==
+            device.sdkSource;
+    if (!isWatch) return canOpenSleepOverview;
+    return deviceCapabilityState == DeviceCapabilityState.ready &&
+        shouldShowHealthMetric(HealthMetric.sleep);
   }
 
   bool get canBrowseSavedActivity =>

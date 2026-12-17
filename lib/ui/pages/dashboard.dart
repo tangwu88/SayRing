@@ -227,7 +227,7 @@ class DashboardPage extends StatelessWidget {
                       const SizedBox(height: 20),
                     ],
                     _FeatureEntryGrid(
-                      commerceEnabled: controller.mallVisible,
+                      mallVisible: controller.mallVisible,
                       encyclopediaEnabled: controller.healthLibraryVisible,
                       onWeek:
                           controller.canOpenSleepOverview &&
@@ -663,15 +663,10 @@ class _SleepQuickCardState extends State<_SleepQuickCard> {
         ? uiCopy(context, "睡眠缓存刷新失败，点击查看或重试")
         : latest == null
         ? uiCopy(context, "暂无睡眠记录")
-        : uiCopy(
-            context,
-            "最近一次 · {p0}",
-            parameters: [
-              DateFormat(
-                uiCopy(context, "M月d日"),
-              ).format(DateTime.parse(sleepRecordSdkDate(latest))),
-            ],
-          );
+        : DateFormat(
+            uiCopy(context, "M月d日"),
+            Localizations.localeOf(context).languageCode,
+          ).format(DateTime.parse(sleepRecordSdkDate(latest)));
     final showDuration = !_loading && !_failed && latest != null;
     final duration = showDuration
         ? Text(
@@ -734,6 +729,13 @@ class _SleepQuickCardState extends State<_SleepQuickCard> {
                             ),
                             Text(
                               caption,
+                              semanticsLabel: showDuration
+                                  ? uiCopy(
+                                      context,
+                                      "最近一次 · {p0}",
+                                      parameters: [caption],
+                                    )
+                                  : null,
                               style: const TextStyle(
                                 color: SaydianColors.muted,
                                 fontSize: 13,
@@ -1288,7 +1290,7 @@ class _GoalProgressRow extends StatelessWidget {
 
 class _FeatureEntryGrid extends StatefulWidget {
   const _FeatureEntryGrid({
-    required this.commerceEnabled,
+    required this.mallVisible,
     required this.encyclopediaEnabled,
     required this.onCare,
     required this.onEncyclopedia,
@@ -1300,7 +1302,7 @@ class _FeatureEntryGrid extends StatefulWidget {
 
   final VoidCallback onCare, onEncyclopedia, onSport, onMall;
   final VoidCallback? onWeek, onAskAi;
-  final bool commerceEnabled, encyclopediaEnabled;
+  final bool mallVisible, encyclopediaEnabled;
   @override
   State<_FeatureEntryGrid> createState() => _FeatureEntryGridState();
 }
@@ -1317,11 +1319,11 @@ class _FeatureEntryGridState extends State<_FeatureEntryGrid> {
   bool get hasMore =>
       widget.onWeek != null ||
       widget.encyclopediaEnabled ||
-      widget.onAskAi != null ||
-      widget.commerceEnabled;
+      widget.onAskAi != null;
+
   @override
   Widget build(BuildContext context) {
-    final entries = [
+    final primary = [
       _FeatureEntry(
         label: context.l10n.workouts,
         icon: Icons.directions_run_rounded,
@@ -1332,6 +1334,14 @@ class _FeatureEntryGridState extends State<_FeatureEntryGrid> {
         icon: Icons.family_restroom_outlined,
         onTap: widget.onCare,
       ),
+      if (widget.mallVisible)
+        _FeatureEntry(
+          key: const Key('dashboard-shop'),
+          label: context.l10n.shop,
+          icon: Icons.shopping_bag_rounded,
+          highlighted: true,
+          onTap: widget.onMall,
+        ),
       if (hasMore)
         Semantics(
           expanded: expanded,
@@ -1342,37 +1352,31 @@ class _FeatureEntryGridState extends State<_FeatureEntryGrid> {
             onTap: () => setState(() => expanded = !expanded),
           ),
         ),
-      if (expanded) ...[
-        if (widget.onWeek != null)
-          _FeatureEntry(
-            key: const Key('dashboard-my-week'),
-            label: ringText(context, '我的这一周', 'My week'),
-            icon: Icons.calendar_view_week_outlined,
-            onTap: widget.onWeek!,
+    ];
+    final secondary = [
+      if (widget.onWeek != null)
+        _FeatureEntry(
+          key: const Key('dashboard-my-week'),
+          label: ringText(context, '我的这一周', 'My week'),
+          icon: Icons.calendar_view_week_outlined,
+          onTap: widget.onWeek!,
+        ),
+      if (widget.encyclopediaEnabled)
+        _FeatureEntry(
+          label: context.l10n.healthLibrary,
+          icon: Icons.menu_book_outlined,
+          onTap: widget.onEncyclopedia,
+        ),
+      if (widget.onAskAi != null)
+        KeyedSubtree(
+          key: const Key('dashboard-ai-assistant'),
+          child: _FeatureEntry(
+            key: const Key('dashboard-ai-ask'),
+            label: context.l10n.aiAssistant,
+            icon: Icons.auto_awesome_outlined,
+            onTap: widget.onAskAi!,
           ),
-        if (widget.encyclopediaEnabled)
-          _FeatureEntry(
-            label: context.l10n.healthLibrary,
-            icon: Icons.menu_book_outlined,
-            onTap: widget.onEncyclopedia,
-          ),
-        if (widget.onAskAi != null)
-          KeyedSubtree(
-            key: const Key('dashboard-ai-assistant'),
-            child: _FeatureEntry(
-              key: const Key('dashboard-ai-ask'),
-              label: context.l10n.aiAssistant,
-              icon: Icons.auto_awesome_outlined,
-              onTap: widget.onAskAi!,
-            ),
-          ),
-        if (widget.commerceEnabled)
-          _FeatureEntry(
-            label: context.l10n.shop,
-            icon: Icons.shopping_bag_outlined,
-            onTap: widget.onMall,
-          ),
-      ],
+        ),
     ];
     return Container(
       key: const Key('dashboard-functions'),
@@ -1386,16 +1390,33 @@ class _FeatureEntryGridState extends State<_FeatureEntryGrid> {
           final stack =
               box.maxWidth < 260 ||
               MediaQuery.textScalerOf(context).scale(16) > 21;
-          final count = stack
-              ? 1
-              : hasMore
-              ? 3
-              : 2;
-          return Wrap(
-            runSpacing: 4,
+          Widget row(List<Widget> actions) {
+            final compact =
+                actions.length == 4 &&
+                box.maxWidth / 4 <
+                    MediaQuery.textScalerOf(context).scale(14) * 4 + 8;
+            final columns = stack
+                ? 1
+                : compact
+                ? 2
+                : actions.length;
+            return Wrap(
+              runSpacing: 4,
+              children: [
+                for (final action in actions)
+                  SizedBox(width: box.maxWidth / columns, child: action),
+              ],
+            );
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final entry in entries)
-                SizedBox(width: box.maxWidth / count, child: entry),
+              row(primary),
+              if (expanded && secondary.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                row(secondary),
+              ],
             ],
           );
         },
@@ -1409,9 +1430,11 @@ class _FeatureEntry extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.onTap,
+    this.highlighted = false,
     super.key,
   });
 
+  final bool highlighted;
   final String label;
   final IconData icon;
   final VoidCallback onTap;
@@ -1422,14 +1445,16 @@ class _FeatureEntry extends StatelessWidget {
     final title = Text(
       label,
       textAlign: TextAlign.center,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 14,
         height: 1.35,
-        fontWeight: FontWeight.w600,
+        color: highlighted ? SaydianColors.techBlue : null,
+        fontWeight: highlighted ? FontWeight.w800 : FontWeight.w600,
       ),
     );
     return Material(
-      color: Colors.transparent,
+      color: highlighted ? SaydianColors.techBlueSoft : Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(14),

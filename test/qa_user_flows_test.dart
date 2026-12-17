@@ -48,7 +48,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(api.lastLogin, ('13800138000', 'qa-password'));
-      await expandHomeActions(tester);
       expect(find.text('赛电商城'), findsOneWidget);
       expect(find.byType(NavigationBar), findsOneWidget);
     },
@@ -100,7 +99,6 @@ void main() {
     addTearDown(controller.dispose);
     await _pumpPhone(tester, controller);
 
-    await expandHomeActions(tester);
     await tester.ensureVisible(find.text('赛电商城'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('赛电商城'));
@@ -172,7 +170,6 @@ void main() {
     );
     await _pumpPhone(tester, controller);
 
-    await expandHomeActions(tester);
     await tester.ensureVisible(find.text('赛电商城'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('赛电商城'));
@@ -212,7 +209,6 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(320, 568));
     await tester.pumpAndSettle();
 
-    await expandHomeActions(tester);
     await tester.ensureVisible(find.text('赛电商城'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('赛电商城'));

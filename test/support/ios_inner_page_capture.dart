@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import '../health_reminder_layout_test.dart' show LayoutController;
 import 'cycle_diary_fixture.dart' as cycle_fixture;
 import 'package:saydian_app/domain/cycle_tracking.dart';
+import 'package:saydian_app/l10n/global_locale_controller.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -79,6 +80,10 @@ void main() {
         'REFERENCE_LANGUAGE',
         defaultValue: 'zh',
       );
+      // Match the application host for units formatted outside a widget.
+      tester.binding.platformDispatcher.localeTestValue = const Locale(locale);
+      addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+      await GlobalLocaleController.instance.load();
       const platform = String.fromEnvironment(
         'REFERENCE_PLATFORM',
         defaultValue: 'iOS',
@@ -163,7 +168,7 @@ void main() {
               refreshToken: '',
               expiresAt: DateTime(2030),
               memberId: 'visual-fixture',
-              displayName: 'Say Ring 用户',
+              displayName: locale == 'zh' ? 'Say Ring 用户' : 'Say Ring user',
             );
       addTearDown(controller.dispose);
       final auth = AppController(
@@ -262,8 +267,62 @@ void main() {
       addTearDown(paired.dispose);
       await samples.upsert(paired.healthRecords);
       await paired.refreshRingCapabilities();
+      Future<Widget> watchHome(DeviceInfo watch, {required bool sleep}) async {
+        final store = MemoryHealthStore();
+        await store.initialize();
+        final metrics = {
+          HealthMetric.steps,
+          HealthMetric.distance,
+          if (sleep) HealthMetric.sleep,
+        };
+        final records = paired.healthRecords
+            .where((record) => metrics.contains(record.metric))
+            .map(
+              (record) => record.copyWith(
+                deviceId: watch.id,
+                sourceVendor: watch.sdkSource.name,
+              ),
+            )
+            .toList();
+        await store.upsert(records);
+        final app =
+            AppController(
+                MemorySessionVault(),
+                _OfflineLoginApi(),
+                store,
+                _OfflineWatch(),
+                commerceEnabled: true,
+                wellnessOnly: platform == 'iOS',
+                paymentBridge: _SampleHost(),
+              )
+              ..isBooting = false
+              ..session = controller.session
+              ..connectedDevice = watch
+              ..deviceCapabilityState = DeviceCapabilityState.ready
+              ..capabilities = DeviceCapabilities(
+                metrics: metrics,
+                manualMetrics: const {},
+              )
+              ..healthRecords = records;
+        addTearDown(app.dispose);
+        await app.refreshRingCapabilities();
+        return AppShell(controller: app);
+      }
+
       final pages = <String, Widget>{
         'ring-home': AppShell(controller: paired),
+        'w8-home': await watchHome(
+          const DeviceInfo(id: 'yucheng:sample', name: 'W8 Ultra-R'),
+          sleep: true,
+        ),
+        'w9-home': await watchHome(
+          const DeviceInfo(id: 'veepoo:sample', name: 'W9S'),
+          sleep: true,
+        ),
+        'watch-activity-home': await watchHome(
+          const DeviceInfo(id: 'yucheng:limited', name: 'W8'),
+          sleep: false,
+        ),
         'ring-data': AllHealthDataPage(controller: paired),
         'ring-editor': HomeHealthCardsPage(controller: paired),
         'ring-device': Scaffold(body: DevicePage(controller: paired)),
@@ -694,7 +753,7 @@ void main() {
           ),
         );
         await tester.pump();
-        if (page.key == 'ring-home' ||
+        if (page.value is AppShell ||
             page.key == 'address-edit' ||
             (page.key == 'shop-product' && publicImages)) {
           await tester.runAsync(

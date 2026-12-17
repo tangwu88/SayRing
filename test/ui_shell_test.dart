@@ -1159,7 +1159,6 @@ void main() {
       }
 
       await show(DashboardPage(controller: controller));
-      if (enabled) await expandHomeActions(tester);
       expect(find.text('赛电商城'), enabled ? findsOneWidget : findsNothing);
       expect(find.text('远程关爱'), findsOneWidget);
       expect(find.text('运动'), findsOneWidget);
@@ -1302,7 +1301,18 @@ void main() {
       final shortcuts = find.byKey(const Key('dashboard-functions'));
       expect(shortcuts, findsOneWidget);
       expect(find.text('健康百科'), findsNothing);
+      final shop = find.byKey(const Key('dashboard-shop'));
+      expect(shop, findsOneWidget);
+      expect(
+        tester.getTopLeft(shop).dy,
+        tester.getTopLeft(find.byKey(const Key('dashboard-more'))).dy,
+      );
+      expect(
+        tester.getCenter(shop).dx,
+        greaterThan(tester.getCenter(find.text('远程关爱')).dx),
+      );
       await expandHomeActions(tester);
+      expect(shop, findsOneWidget);
       expect(
         find.descendant(
           of: shortcuts,
@@ -1974,13 +1984,14 @@ void main() {
   }
 
   testWidgets(
-    'W8 and W9 watches omit the home sleep overview and retain sleep history',
+    'watch sleep overview follows capabilities and opens the current watch history',
     (tester) async {
       final controller = AppController(
         MemorySessionVault(),
         _NoopApi(),
         MemoryHealthStore(),
         _NoopWearable(),
+        wellnessOnly: defaultTargetPlatform == TargetPlatform.iOS,
       );
       addTearDown(controller.dispose);
       const entry = Key('home-sleep-overview-entry');
@@ -2003,17 +2014,35 @@ void main() {
         DeviceInfo(id: 'veepoo:w9', name: 'SD-Watch-W9'),
         DeviceInfo(id: 'veepoo:w9s', name: 'SD-Watch-W9S'),
         DeviceInfo(id: 'veepoo:w9pro', name: 'SD-Watch-W9Pro'),
+        DeviceInfo(id: 'urion:u19', name: 'U19M'),
       ]) {
         controller
           ..connectedDevice = watch
           ..rememberedDevice = watch
           ..deviceCapabilityState = DeviceCapabilityState.ready
           ..capabilities = const DeviceCapabilities(
-            metrics: {HealthMetric.sleep},
+            metrics: {HealthMetric.steps},
           );
         await showDashboard();
         expect(find.byKey(entry), findsNothing, reason: watch.name);
+        expect(controller.shouldShowHealthMetric(HealthMetric.steps), isTrue);
+
+        controller.capabilities = const DeviceCapabilities(
+          metrics: {HealthMetric.sleep},
+          manualMetrics: {},
+        );
+        await showDashboard();
+        expect(find.byKey(entry), findsOneWidget, reason: watch.name);
+        expect(controller.shouldShowHealthMetric(HealthMetric.steps), isFalse);
+        expect(controller.canMeasureHealthMetric(HealthMetric.sleep), isFalse);
       }
+
+      await tester.ensureVisible(find.byKey(entry));
+      await tester.tap(find.byKey(entry));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('sleep-overview-page')), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
 
       final allData = find.text('全部数据');
       await tester.ensureVisible(allData);
@@ -2031,9 +2060,16 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
 
-      controller
-        ..connectedDevice = null
-        ..deviceCapabilityState = DeviceCapabilityState.disconnected;
+      for (final state in [
+        DeviceCapabilityState.loading,
+        DeviceCapabilityState.unavailable,
+        DeviceCapabilityState.disconnected,
+      ]) {
+        controller.deviceCapabilityState = state;
+        await showDashboard();
+        expect(find.byKey(entry), findsNothing, reason: state.name);
+      }
+      controller.connectedDevice = null;
       await showDashboard();
       expect(find.byKey(entry), findsNothing);
 
@@ -2043,6 +2079,88 @@ void main() {
       );
       await showDashboard();
       expect(find.byKey(entry), findsOneWidget);
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
+  testWidgets(
+    'switching watches clears old sleep and confines readings to the selected device',
+    (tester) async {
+      const w8 = DeviceInfo(id: 'yucheng:watch1', name: 'W8 Ultra-R');
+      const w9 = DeviceInfo(id: 'veepoo:watch2', name: 'W9S');
+      const sleep = DeviceCapabilities(
+        metrics: {HealthMetric.sleep},
+        manualMetrics: {},
+      );
+      final store = MemoryHealthStore();
+      await store.initialize();
+      await store.upsert([
+        HealthRecord(
+          id: 'w8-sleep',
+          metric: HealthMetric.sleep,
+          values: const {'value': 6.5, 'durationMinutes': 390},
+          unit: 'h',
+          measuredAt: DateTime.now().subtract(const Duration(days: 1)),
+          timezone: '+08:00',
+          deviceId: w8.id,
+          firmwareVersion: 'test',
+          quality: 'device_reported',
+          source: MeasurementSource.wearable,
+          rawVersion: 1,
+        ),
+      ]);
+      final controller =
+          AppController(
+              MemorySessionVault(),
+              _NoopApi(),
+              store,
+              _NoopWearable(),
+              wellnessOnly: defaultTargetPlatform == TargetPlatform.iOS,
+            )
+            ..healthRecords = await store.recent()
+            ..connectedDevice = w8
+            ..rememberedDevice = w8
+            ..deviceCapabilityState = DeviceCapabilityState.ready
+            ..capabilities = sleep;
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildSaydianTheme(),
+          home: Scaffold(body: DashboardPage(controller: controller)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final entry = find.byKey(const Key('home-sleep-overview-entry'));
+      final saved = find.descendant(of: entry, matching: find.text('6小时30分'));
+      expect(saved, findsOneWidget);
+      expect(controller.latestByMetric[HealthMetric.sleep]?.deviceId, w8.id);
+
+      controller
+        ..connectedDevice = w9
+        ..notifyListeners();
+      await tester.pump();
+      expect(saved, findsNothing);
+      expect(controller.latestByMetric[HealthMetric.sleep], isNull);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: entry, matching: find.text('暂无睡眠记录')),
+        findsOneWidget,
+      );
+      controller
+        ..capabilities = const DeviceCapabilities(metrics: {HealthMetric.steps})
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+      expect(entry, findsNothing);
+      controller
+        ..connectedDevice = w8
+        ..capabilities = sleep
+        ..notifyListeners();
+      await tester.pumpAndSettle();
+      expect(saved, findsOneWidget);
     },
     variant: TargetPlatformVariant({
       TargetPlatform.iOS,

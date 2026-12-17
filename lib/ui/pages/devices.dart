@@ -60,18 +60,14 @@ class DevicePage extends StatelessWidget {
       DeviceFeature.watchFaces,
       DeviceFeature.photoWatchFace,
     ].where(visibleFeatures.contains).toList(growable: false);
+    final shortcuts = const [
+      DeviceFeature.findWatch,
+      DeviceFeature.camera,
+      DeviceFeature.alarms,
+      DeviceFeature.gestureControl,
+    ].where(visibleFeatures.contains).toList(growable: false);
     final groups =
         [
-              (
-                context.l10n.deviceFeatures,
-                Icons.grid_view_rounded,
-                const [
-                  DeviceFeature.findWatch,
-                  DeviceFeature.camera,
-                  DeviceFeature.alarms,
-                  DeviceFeature.gestureControl,
-                ],
-              ),
               (
                 uiCopy(context, '健康与提醒'),
                 Icons.monitor_heart_outlined,
@@ -541,6 +537,17 @@ class DevicePage extends StatelessWidget {
         if (connected != null &&
             controller.deviceCapabilityState ==
                 DeviceCapabilityState.ready) ...[
+          if (shortcuts.isNotEmpty) ...[
+            _featureSection(
+              context,
+              context.l10n.deviceFeatures,
+              Icons.grid_view_rounded,
+              shortcuts,
+              // Only fill the spare fourth cell. Never replace a device control.
+              includeShop: shortcuts.length == 3 && controller.mallVisible,
+            ),
+            const SizedBox(height: 16),
+          ],
           for (final (label, icon, features) in groups) ...[
             _featureSection(context, label, icon, features),
             const SizedBox(height: 16),
@@ -558,7 +565,9 @@ class DevicePage extends StatelessWidget {
             ),
             const SizedBox(height: 16),
           ],
-          if (watchFaceFeatures.isEmpty && groups.isEmpty) ...[
+          if (watchFaceFeatures.isEmpty &&
+              shortcuts.isEmpty &&
+              groups.isEmpty) ...[
             InlineNotice(
               key: const Key('device-no-integrated-features'),
               message: devicePromptLabel(context, context.l10n.useWatch),
@@ -623,8 +632,9 @@ class DevicePage extends StatelessWidget {
     BuildContext context,
     String title,
     IconData icon,
-    List<DeviceFeature> features,
-  ) {
+    List<DeviceFeature> features, {
+    bool includeShop = false,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -648,6 +658,18 @@ class DevicePage extends StatelessWidget {
                     width: width,
                     child: _deviceFeatureCard(context, feature),
                   ),
+                if (includeShop)
+                  SizedBox(
+                    width: width,
+                    child: _actionCard(
+                      context,
+                      key: const Key('device-mall-shortcut'),
+                      title: context.l10n.shop,
+                      icon: Icons.shopping_bag_outlined,
+                      color: SaydianColors.techBlue,
+                      onTap: () => _openShopHome(context, controller),
+                    ),
+                  ),
               ],
             );
           },
@@ -658,8 +680,32 @@ class DevicePage extends StatelessWidget {
 
   Widget _deviceFeatureCard(BuildContext context, DeviceFeature feature) {
     final availability = controller.availabilityFor(feature);
-    return Material(
+    return _actionCard(
+      context,
       key: Key('device-feature-${feature.wireName}'),
+      title:
+          feature == DeviceFeature.findWatch &&
+              controller.connectedDevice?.isWatch == true
+          ? uiCopy(context, '查找手表')
+          : context.l10n.deviceFeatureName(feature),
+      icon: _featureIcon(feature),
+      color: _featureColor(feature),
+      onTap: () => _openDeviceFeature(context, feature),
+      notice: availability.isReady ? null : availability.message,
+    );
+  }
+
+  Widget _actionCard(
+    BuildContext context, {
+    required Key key,
+    required String title,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+    String? notice,
+  }) {
+    return Material(
+      key: key,
       color: Colors.white,
       shape: RoundedRectangleBorder(
         side: const BorderSide(color: SaydianColors.line),
@@ -668,11 +714,9 @@ class DevicePage extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Semantics(
         button: true,
-        hint: availability.isReady
-            ? context.l10n.tapToOpen
-            : availability.message,
+        hint: notice ?? context.l10n.tapToOpen,
         child: InkWell(
-          onTap: () => _openDeviceFeature(context, feature),
+          onTap: onTap,
           child: Container(
             constraints: const BoxConstraints(minHeight: 98),
             padding: const EdgeInsets.all(14),
@@ -686,14 +730,10 @@ class DevicePage extends StatelessWidget {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: _featureColor(feature).withValues(alpha: 0.09),
+                        color: color.withValues(alpha: 0.09),
                         borderRadius: BorderRadius.circular(15),
                       ),
-                      child: Icon(
-                        _featureIcon(feature),
-                        color: _featureColor(feature),
-                        size: 25,
-                      ),
+                      child: Icon(icon, color: color, size: 25),
                     ),
                     const Spacer(),
                     const Icon(
@@ -705,19 +745,16 @@ class DevicePage extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  feature == DeviceFeature.findWatch &&
-                          controller.connectedDevice?.isWatch == true
-                      ? uiCopy(context, '查找手表')
-                      : context.l10n.deviceFeatureName(feature),
+                  title,
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (!availability.isReady) ...[
+                if (notice != null) ...[
                   const SizedBox(height: 4),
                   Text(
-                    availability.message,
+                    notice,
                     style: const TextStyle(
                       color: SaydianColors.muted,
                       fontSize: 15,
