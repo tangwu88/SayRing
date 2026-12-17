@@ -2,14 +2,21 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saydian_app/domain/models.dart';
 import 'package:saydian_app/domain/sleep_timeline.dart';
+import 'package:saydian_app/l10n/generated/app_localizations.dart';
+import 'package:saydian_app/services/api_client.dart';
+import 'package:saydian_app/services/app_controller.dart';
+import 'package:saydian_app/services/local_health_store.dart';
+import 'package:saydian_app/services/secure_vault.dart';
 import 'package:saydian_app/services/wearable_bootstrap.dart';
 import 'package:saydian_app/services/wearable_bridge.dart';
 import 'package:saydian_app/services/wearable_routing.dart';
+import 'package:saydian_app/ui/pages.dart';
 
 const _profile = WearableUserProfile(
   gender: 1,
@@ -27,6 +34,7 @@ void main() {
   _directRecoveryTests();
   _cachedSelectionTests();
   _ownedSystemTargetTests();
+  _iosR22Tests();
 
   test(
     'v2 saves environment and owner and rejects a foreign environment',
@@ -863,6 +871,277 @@ void _cachedSelectionTests() {
     );
     expect(native.connects, isEmpty);
   });
+}
+
+class _R22Api extends Fake implements SaydianApi {
+  @override
+  Future<List<Map<String, Object?>>> getArticles() async => const [];
+}
+
+class _IosR22 extends _QRing implements WearableConnectionSnapshotBridge {
+  static const device = DeviceInfo(
+    id: _id,
+    name: 'SD_RING_R22',
+    batteryPercent: 81,
+  );
+  DeviceInfo? snapshot = device;
+  Completer<DeviceInfo?>? pendingSnapshot;
+  DeviceInfo? details;
+  int snapshots = 0;
+  int reads = 0;
+  @override
+  Future<DeviceInfo?> getConnectedDeviceSnapshot() async {
+    snapshots++;
+    return pendingSnapshot == null ? snapshot : await pendingSnapshot!.future;
+  }
+
+  @override
+  Future<DeviceInfo?> getConnectedDeviceDetails() async {
+    reads++;
+    return delayedDetails == null ? details : await delayedDetails!.future;
+  }
+
+  @override
+  Future<DeviceCapabilities> getCapabilities() async =>
+      const DeviceCapabilities(metrics: {});
+  @override
+  Future<List<SportRecord>> readSportRecords() async => const [];
+
+  void report(String type, [String? status]) => source.add(
+    WearableEvent(
+      type: type,
+      payload: type == 'reconnected'
+          ? device.toJson()
+          : {'deviceId': _id, 'status': ?status},
+    ),
+  );
+}
+
+void _iosR22Tests() {
+  final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+  Future<(_IosR22, AppController)> setup(WidgetTester tester) async {
+    final ring = _IosR22();
+    final bridge = _bridge(
+      _Store(
+        const SavedWearableBinding(
+          WearableTransport.qring,
+          _id,
+          deviceName: 'SD_RING_R22',
+          ownerKey: 'anonymous',
+        ),
+      ),
+      ring,
+    );
+    final controller = AppController(
+      MemorySessionVault()..privacyConsentGranted = true,
+      _R22Api(),
+      MemoryHealthStore(),
+      bridge,
+    );
+    addTearDown(ring.source.close);
+    addTearDown(bridge.dispose);
+    addTearDown(controller.dispose);
+    final initialized = controller.initialize();
+    await tester.pump();
+    await initialized;
+    // Finish the initial zero-delay sports-history refresh before polling.
+    await tester.pump(Duration.zero);
+    expect(controller.connectedDevice?.id, 'qring:$_id');
+    expect(controller.deviceState, DeviceConnectionState.ready);
+    return (ring, controller);
+  }
+
+  testWidgets(
+    'R22 empty battery polls keep the verified live iPhone connection',
+    (tester) async {
+      final (ring, controller) = await setup(tester);
+      final arms = ring.targets.length;
+      final reads = ring.reads;
+      final snapshots = ring.snapshots;
+      final dropped = <String?>[];
+      controller.addListener(() {
+        if (controller.connectedDevice == null) {
+          dropped.add(controller.wearableRecoveryMessage);
+        }
+      });
+      controller.selectTab(1);
+      await tester.pump();
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(seconds: 15));
+      }
+      expect(dropped, isEmpty);
+      expect(ring.targets.length, arms);
+      expect(ring.reads, reads + 4);
+      expect(ring.snapshots, snapshots + 4);
+      expect(controller.connectedDevice?.batteryPercent, 81);
+      expect(controller.isWearableRecovering, isFalse);
+      controller.setAppForeground(false);
+      await tester.pump(const Duration(minutes: 1));
+      expect(ring.reads, reads + 4);
+      controller.setAppForeground(true);
+      await tester.pump();
+      expect(dropped, isEmpty);
+      controller.selectTab(0);
+    },
+    variant: ios,
+  );
+
+  testWidgets(
+    'R22 reconnect during a details read cannot start a second restore',
+    (tester) async {
+      final (ring, controller) = await setup(tester);
+      final arms = ring.targets.length;
+      final old = ring.delayedDetails = Completer<DeviceInfo?>();
+      final pending = controller.refreshConnectedDeviceDetails();
+      await tester.pump();
+      ring.report('reconnected');
+      await tester.pump();
+      old.complete(
+        const DeviceInfo(id: _id, name: 'SD_RING_R22', batteryPercent: 4),
+      );
+      await tester.pump();
+      expect(await pending, isFalse);
+      expect(ring.targets.length, arms);
+      expect(controller.connectedDevice?.batteryPercent, 81);
+      expect(controller.deviceState, DeviceConnectionState.ready);
+    },
+    variant: ios,
+  );
+
+  testWidgets('R22 ordinary reads need no extra snapshot or rearm', (
+    tester,
+  ) async {
+    final (ring, controller) = await setup(tester);
+    final snapshots = ring.snapshots;
+    final arms = ring.targets.length;
+    ring.details = const DeviceInfo(
+      id: _id,
+      name: 'SD_RING_R22',
+      batteryPercent: 72,
+    );
+    expect(await controller.refreshConnectedDeviceDetails(), isTrue);
+    expect(controller.connectedDevice?.batteryPercent, 72);
+    expect(ring.snapshots, snapshots);
+    expect(ring.targets.length, arms);
+  }, variant: ios);
+
+  testWidgets(
+    'R22 disconnect during confirmation retires even a late same-UUID snapshot',
+    (tester) async {
+      final (ring, controller) = await setup(tester);
+      final snapshot = ring.pendingSnapshot = Completer<DeviceInfo?>();
+      final pending = controller.refreshConnectedDeviceDetails();
+      await tester.pump();
+      ring.pendingSnapshot = null;
+      ring.snapshot = null;
+      ring.report('disconnected');
+      await tester.pump();
+      expect(controller.connectedDevice, isNull);
+      snapshot.complete(_IosR22.device);
+      await tester.pump();
+      expect(await pending, isFalse);
+      expect(controller.connectedDevice, isNull);
+      await tester.pump(const Duration(seconds: 1));
+      ring.report('reconnected');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      expect(controller.connectedDevice?.id, 'qring:$_id');
+      expect(controller.wearableRecoveryMessage, isNull);
+    },
+    variant: ios,
+  );
+
+  for (final foreign in [true, false]) {
+    testWidgets(
+      'R22 ${foreign ? "foreign" : "missing"} snapshot recovers only the saved target',
+      (tester) async {
+        final (ring, controller) = await setup(tester);
+        ring.snapshot = foreign
+            ? const DeviceInfo(id: 'another-ring', name: 'SD_RING_R22')
+            : null;
+        final read = controller.refreshConnectedDeviceDetails();
+        await tester.pump();
+        expect(await read, isFalse);
+        expect(controller.connectedDevice, isNull);
+        expect(controller.rememberedDevice?.id, 'qring:$_id');
+        expect(ring.targets.last, _id);
+        expect(ring.scanCount, 0);
+        expect(ring.connects, isEmpty);
+        await tester.pump(const Duration(seconds: 2));
+        ring.report('recoveryState', 'waiting');
+        await tester.pump();
+        expect(controller.wearableRecoveryMessage, isNull);
+        await tester.pump(const Duration(seconds: 1));
+        expect(controller.wearableRecoveryMessage, contains('靠近后会自动连接'));
+      },
+      variant: ios,
+    );
+  }
+
+  testWidgets('R22 a delayed proximity hint cannot replace Bluetooth off', (
+    tester,
+  ) async {
+    final (ring, controller) = await setup(tester);
+    ring.snapshot = null;
+    ring.report('disconnected');
+    await tester.pump();
+    ring.report('recoveryState', 'bluetoothOff');
+    await tester.pump();
+    await controller.restoreWearableConnection();
+    await tester.pump(const Duration(seconds: 5));
+    expect(controller.wearableRecoveryMessage, '蓝牙已关闭，打开后自动连接');
+    expect(controller.connectedDevice, isNull);
+  }, variant: ios);
+
+  testWidgets(
+    'R22 shows proximity only for sustained waiting, never after radio arrival',
+    (tester) async {
+      final (ring, controller) = await setup(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => DevicePage(controller: controller),
+            ),
+          ),
+        ),
+      );
+      ring.snapshot = null;
+      ring.report('disconnected');
+      await tester.pump();
+      expect(controller.connectedDevice, isNull);
+      ring.report('recoveryState', 'waiting');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.textContaining('靠近后会自动连接'), findsNothing);
+      ring.report('recoveryState', 'connecting');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.textContaining('靠近后会自动连接'), findsNothing);
+      expect(find.textContaining('放在手机附近'), findsNothing);
+      expect(find.textContaining('正在寻找'), findsNothing);
+      expect(controller.connectedDevice, isNull);
+      ring.report('recoveryState', 'waiting');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.textContaining('靠近后会自动连接'), findsOneWidget);
+      ring.snapshot = _IosR22.device;
+      ring.report('reconnected');
+      await tester.pump();
+      ring.report('recoveryState', 'waiting');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.byKey(const Key('device-recovery-status')), findsNothing);
+      expect(controller.connectedDevice?.id, 'qring:$_id');
+      expect(controller.wearableRecoveryMessage, isNull);
+      await tester.pump(Duration.zero);
+    },
+    variant: ios,
+  );
 }
 
 class _SelectionQRing extends _QRing

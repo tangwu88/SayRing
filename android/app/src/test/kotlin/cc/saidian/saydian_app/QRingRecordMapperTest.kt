@@ -10,6 +10,7 @@ import com.oudmon.ble.base.communication.rsp.ReadHeartRateRsp
 import com.oudmon.ble.base.communication.rsp.SetTimeRsp
 import com.oudmon.ble.base.communication.rsp.DeviceSupportFunctionRsp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -115,6 +116,45 @@ class QRingRecordMapperTest {
     }
 
     @Test
+    fun `pressure offset is a day index and missing samples keep their original slot`() {
+        val response = PressureRsp().apply {
+            acceptData(byteArrayOf(0, 3, 30))
+            acceptData(byteArrayOf(1, 3, 21, 0))
+            acceptData(byteArrayOf(2, 44))
+        }
+        assertTrue(QRingTrendReadback.complete(response))
+        assertEquals(3, response.offset)
+        val records = QRingRecordMapper.stressRecords("ring", "R21", "1", 3, response)
+        val start = QRingRecordMapper.dayStart(3)
+        assertEquals(listOf(start, start + 60L * 60_000L),
+            records.map { Instant.parse(it["measuredAt"] as String).toEpochMilli() })
+        assertEquals(listOf(21, 44), records.map { (it["values"] as Map<*, *>)["value"] })
+        assertTrue(records.all { it["type"] == "stress" })
+    }
+
+    @Test
+    fun `wrong day or missing pressure interval fails instead of fabricating timestamps`() {
+        val response = PressureRsp().apply { setOtherDataPressure(2, 0, 15, byteArrayOf(35)) }
+        assertNull(QRingRecordMapper.stressRecords("ring", "R21", "1", 1, response))
+        response.setOtherDataPressure(2, 0, 0, byteArrayOf(35))
+        assertNull(QRingRecordMapper.stressRecords("ring", "R21", "1", 2, response))
+        assertNull(QRingRecordMapper.hrvRecords("ring", "R21", "1", 2, decodedHrv(30, 6, false)))
+    }
+
+    @Test
+    fun `late callbacks preserve request date and skip samples outside that day`() {
+        val start = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli()
+        val rsp = PressureRsp().apply { setOtherDataPressure(1, 0, 60, ByteArray(26) { 28 }) }
+        val records = QRingRecordMapper.stressRecords("ring", "R22", "1", 1, start, rsp)
+        assertEquals(24, records.size)
+        assertEquals("2026-12-01T23:00:00Z", records.last()["measuredAt"])
+        val hrv = decodedHrv(30, 48, false, startMinutes = 30)
+        val hrvRecords = QRingRecordMapper.hrvRecords("ring", "R22", "1", 1, start, hrv)
+        assertEquals(47, hrvRecords.size)
+        assertEquals("2026-12-01T23:30:00Z", hrvRecords.last()["measuredAt"])
+    }
+
+    @Test
     fun `HRV fixed grid does not change other metrics explicit sampling intervals`() {
         val heart = ReadHeartRateRsp().apply {
             interval = 30
@@ -129,7 +169,7 @@ class QRingRecordMapperTest {
             array = listOf(32.0f, 32.1f)
         }
         val stress = PressureRsp().apply {
-            setOtherDataPressure(0, 0, 15, byteArrayOf(21, 22))
+            setOtherDataPressure(1, 0, 15, byteArrayOf(21, 22))
         }
         val cases = listOf(
             30 to QRingRecordMapper.heartRecords("ring", "R8", "1", 1, heart),

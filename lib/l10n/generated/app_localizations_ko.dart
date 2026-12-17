@@ -665,6 +665,60 @@ class AppLocalizationsKo extends AppLocalizations {
   String get globalShopPricePending => '가격 확인 중';
 
   @override
+  String get shopPlaceAndPay => '주문 및 결제';
+
+  @override
+  String get shopUseAddress => '저장 후 사용';
+
+  @override
+  String get shopPasteAddress => '붙여넣기';
+
+  @override
+  String get shopPasteHelp => '이름, 휴대전화 번호, 전체 주소를 함께 복사하거나 아래에 입력하세요.';
+
+  @override
+  String get shopRegion => '성 / 시 / 구·현';
+
+  @override
+  String get shopRegionManual => '직접 입력';
+
+  @override
+  String get shopRegionSearch => '시 또는 구·현 검색';
+
+  @override
+  String get shopStreetHint => '도로명, 건물명, 동·호수';
+
+  @override
+  String get shopIntlPhone => '국가 번호를 포함한 전화번호를 입력하세요';
+
+  @override
+  String get shopNoMatches => '일치하는 상품이 없습니다';
+
+  @override
+  String get shopResetFilters => '필터 초기화';
+
+  @override
+  String get shopSoldOut => '품절';
+
+  @override
+  String get shopDecrease => '수량 줄이기';
+
+  @override
+  String get shopIncrease => '수량 늘리기';
+
+  @override
+  String get shopContinuePayment => '결제 계속하기';
+
+  @override
+  String get shopInvalidPoints => '0 이상의 금액을 소수점 둘째 자리까지 입력하세요.';
+
+  @override
+  String get shopSubtotal => '상품 소계';
+
+  @override
+  String get shopOptions => '쿠폰, 포인트 및 메모';
+
+  @override
   String get globalShopLoadMore => '더 보기';
 
   @override

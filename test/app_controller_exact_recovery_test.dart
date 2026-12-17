@@ -246,6 +246,200 @@ void main() {
     },
   );
 
+  test(
+    'late empty battery poll cannot disconnect a fresh link to the same device',
+    () async {
+      final ring = _PolledRing();
+      final state = await setup(providedRing: ring);
+      await state.controller.connectDevice(_Ring.device);
+      await _settle();
+      final old = Completer<DeviceInfo?>();
+      ring.details = old;
+      final pending = state.controller.refreshConnectedDeviceDetails();
+      await _settle();
+      ring.details = null;
+      ring.source.add(
+        const WearableEvent(
+          type: 'disconnected',
+          payload: {'deviceId': _Ring.id},
+        ),
+      );
+      await _settle();
+      ring.source.add(
+        WearableEvent(type: 'reconnected', payload: _Ring.device.toJson()),
+      );
+      await _settle();
+      final restores = ring.restoreCount;
+      expect(state.controller.connectedDevice?.id, _Ring.id);
+      old.complete(null);
+      await pending;
+      await _settle();
+      expect(state.controller.connectedDevice?.id, _Ring.id);
+      expect(state.controller.deviceState, DeviceConnectionState.ready);
+      expect(ring.restoreCount, restores);
+    },
+  );
+
+  for (final lateResult in ['battery', 'error']) {
+    test(
+      'stale $lateResult cannot release the next connection’s poll',
+      () async {
+        final ring = _PolledRing();
+        final state = await setup(providedRing: ring);
+        final controller = state.controller;
+        await controller.connectDevice(_Ring.device);
+        await _settle();
+        final old = Completer<DeviceInfo?>();
+        ring.details = old;
+        final staleRead = controller.refreshConnectedDeviceDetails();
+        await _settle();
+        ring.details = null;
+        ring.source.add(
+          const WearableEvent(
+            type: 'disconnected',
+            payload: {'deviceId': _Ring.id},
+          ),
+        );
+        await _settle();
+        ring.source.add(
+          WearableEvent(type: 'reconnected', payload: _Ring.device.toJson()),
+        );
+        await _settle();
+        final fresh = Completer<DeviceInfo?>();
+        ring.details = fresh;
+        final before = ring.polls;
+        final currentRead = controller.refreshConnectedDeviceDetails();
+        await _settle();
+        expect(ring.polls, before + 1);
+        final restores = ring.restoreCount;
+        final previousError = controller.errorMessage;
+        if (lateResult == 'error') {
+          old.completeError(PlatformException(code: 'READ_FAILED'));
+        } else {
+          old.complete(
+            const DeviceInfo(
+              id: _Ring.id,
+              name: 'R21',
+              batteryPercent: 5,
+              firmwareVersion: 'stale',
+            ),
+          );
+        }
+        expect(await staleRead, isFalse);
+        expect(controller.connectedDevice?.batteryPercent, isNot(5));
+        expect(controller.connectedDevice?.firmwareVersion, isNot('stale'));
+        expect(controller.errorMessage, previousError);
+        final repeated = List.generate(
+          20,
+          (_) => controller.refreshConnectedDeviceDetails(),
+        );
+        await _settle();
+        expect(ring.polls, before + 1);
+        fresh.complete(
+          const DeviceInfo(
+            id: _Ring.id,
+            name: 'R21',
+            batteryPercent: 81,
+            firmwareVersion: 'current',
+          ),
+        );
+        expect(await currentRead, isTrue);
+        await Future.wait(repeated);
+        expect(controller.connectedDevice?.batteryPercent, 81);
+        expect(controller.connectedDevice?.firmwareVersion, 'current');
+        expect(controller.deviceState, DeviceConnectionState.ready);
+        expect(ring.restoreCount, restores);
+      },
+    );
+  }
+
+  for (final watch in const [
+    DeviceInfo(id: 'veepoo:watch', name: 'W9 Pro'),
+    DeviceInfo(id: 'urion:watch', name: 'U19M'),
+  ]) {
+    test(
+      '${watch.name} merges new history notices during a read into one follow-up',
+      () async {
+        final ring = _WatchRing();
+        final state = await setup(providedRing: ring);
+        await state.controller.connectDevice(watch);
+        await _settle();
+        final initial = ring.reads;
+        final pending = Completer<List<HealthRecord>>();
+        ring.history = pending;
+        final manual = state.controller.syncDeviceData();
+        await _settle();
+        expect(ring.reads, initial + 1);
+        final event = WearableEvent(
+          type: 'healthDataReady',
+          payload: {
+            'deviceId': watch.id,
+            if (watch.name == 'W9 Pro') 'metric': 'ecg',
+          },
+        );
+        for (var i = 0; i < 5; i++) {
+          ring.source.add(event);
+        }
+        await _settle();
+        expect(ring.reads, initial + 1);
+        final next = Completer<List<HealthRecord>>();
+        ring.history = next;
+        pending.complete([]);
+        await _settle();
+        expect(ring.reads, initial + 2);
+        ring.source.add(event);
+        await _settle();
+        next.complete([activity('fresh-steps', deviceId: watch.id)]);
+        await manual;
+        await _settle();
+        expect(ring.reads, initial + 2);
+        expect((await state.store.recent()).single.id, 'fresh-steps');
+        expect(state.controller.isDeviceSyncing, isFalse);
+      },
+    );
+  }
+
+  for (final reason in ['foreign', 'offline', 'background', 'read error']) {
+    test('watch follow-up is discarded on $reason', () async {
+      const watch = DeviceInfo(id: 'veepoo:watch', name: 'W9 Pro');
+      final ring = _WatchRing();
+      final state = await setup(providedRing: ring);
+      await state.controller.connectDevice(watch);
+      await _settle();
+      final pending = Completer<List<HealthRecord>>();
+      ring.history = pending;
+      final manual = state.controller.syncDeviceData();
+      await _settle();
+      final reads = ring.reads;
+      ring.source.add(
+        WearableEvent(
+          type: 'healthDataReady',
+          payload: {
+            'deviceId': reason == 'foreign' ? 'veepoo:previous' : watch.id,
+            'metric': 'ecg',
+          },
+        ),
+      );
+      await _settle();
+      if (reason == 'background') state.controller.setAppForeground(false);
+      if (reason == 'offline') {
+        ring.source.add(
+          WearableEvent(type: 'disconnected', payload: {'deviceId': watch.id}),
+        );
+        await _settle();
+      }
+      if (reason == 'read error') {
+        pending.completeError(PlatformException(code: 'READ_FAILED'));
+      } else {
+        pending.complete([]);
+      }
+      await manual;
+      await _settle();
+      expect(ring.reads, reads);
+      expect(state.controller.isDeviceSyncing, isFalse);
+    });
+  }
+
   test('a dropped ring starts recovery without another app resume', () async {
     final state = await setup();
     await state.controller.connectDevice(_Ring.device);
@@ -639,6 +833,25 @@ class _Ring extends Fake
       history == null ? const [] : await history!.future;
   @override
   Future<List<SportRecord>> readSportRecords() async => const [];
+}
+
+class _PolledRing extends _Ring implements WearableDeviceDetailsBridge {
+  Completer<DeviceInfo?>? details;
+  int polls = 0;
+  @override
+  Future<DeviceInfo?> getConnectedDeviceDetails() async {
+    polls++;
+    return details == null ? _Ring.device : await details!.future;
+  }
+}
+
+class _WatchRing extends _Ring {
+  int reads = 0;
+  @override
+  Future<List<HealthRecord>> syncHealthData({String? cursor}) {
+    reads++;
+    return super.syncHealthData(cursor: cursor);
+  }
 }
 
 class _LegacyRing extends _Ring

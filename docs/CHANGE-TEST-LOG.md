@@ -1,5 +1,29 @@
 # 修改与测试记录索引
 
+- [2026-12-15 Say Ring 1.0.20（1383）正式送审，等待审核，手动发布](SAY-RING-APPSTORE-1383-20261215.md)
+
+- [2026-12-15 iPhone 15 Pro Max 实测 R8，1382 修复压力历史，HRV 历史核对与手测问题](SAY-RING-QRING-R8-1381-20261215.md)
+
+- [2026-12-14 QRing 戒指 HRV、压力识别与健康卡片回归，双端 1381 和 iPhone 15 Pro Max 复测](SAY-RING-QRING-HRV-STRESS-1381-20261214.md)
+
+- [2026-12-14 安卓 1379 调试，商城与订单导航复测](SAY-RING-ANDROID-DEBUG-1379-20261214.md)
+
+- [2026-12-13 1380 App Store 送审与 /down2 发布日期核对](SAY-RING-APPSTORE-1380-20261213.md)
+
+- [2026-12-13 1379 我的订单卡片增加商城入口及 TestFlight 内测](SAY-RING-PROFILE-SHOP-1379-20261213.md)
+
+- [2026-12-13 1378 iPhone 连接 R22 后反复提示靠近及 TestFlight 内测](SAY-RING-R22-RECOVERY-1378-20261213.md)
+
+- [2026-12-13 1377 模拟器复测、重连与固件中断测试、TestFlight 内测](SAY-RING-AUTO-1377-20261213.md)
+
+- [2026-12-13 1377 设备重连、同步补读与商城主图实测](SAY-RING-DEVICE-AND-MALL-1377-20261213.md) · [分通道固件升级计划](SAY-RING-FIRMWARE-ROLLOUT-20261213.md) · [适配与试刷记录表](SAY-RING-FIRMWARE-MATRIX-20261213.csv)
+
+- [2026-12-13 1376 支付宝收银台跳转和原订单重试](SAY-RING-CASHIER-RECOVERY-1376-20261213.md)
+
+- [2026-12-13 1375 商城首次填地址、快速付款与中断续付](SAY-RING-FAST-CHECKOUT-1375-20261213.md)
+
+- [2026-12-13 商城选购、结算与待付款订单](SAY-RING-MALL-UX-20261213.md)
+
 - [2026-12-13 1373 实物商城 App 内付款与原订单核对](SAY-RING-IN-APP-CHECKOUT-1373-20261213.md)
 
 - [2026-12-13 1372 实物商城下单与网页支付](SAY-RING-MOBILE-SHOP-1372-20261213.md)

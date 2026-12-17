@@ -236,52 +236,50 @@ class SettingsPage extends StatelessWidget {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 15, 8, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          context.l10n.myOrders,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
+                  child: AdaptiveActionPair(
+                    minInlineWidth: 260,
+                    leading: Text(
+                      context.l10n.myOrders,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    action: Wrap(
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        TextButton(
+                          onPressed: () => _openOrders(context, null),
+                          child: Text(context.l10n.all),
+                        ),
+                        const SizedBox(
+                          height: 18,
+                          child: VerticalDivider(
+                            width: 8,
+                            color: SaydianColors.line,
                           ),
                         ),
-                      ),
-                      TextButton(
-                        onPressed: () => _openOrders(context, null),
-                        child: Text(context.l10n.all),
-                      ),
-                    ],
+                        TextButton.icon(
+                          onPressed: () => _openShopHome(context, controller),
+                          icon: const Icon(
+                            Icons.shopping_bag_outlined,
+                            size: 22,
+                          ),
+                          label: Text(
+                            context.l10n.localeName.startsWith('zh')
+                                ? '商城'
+                                : context.l10n.shop,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 10, 8, 16),
-                  child: _ProfileActionLayout(
-                    children: [
-                      _OrderEntry(
-                        label: context.l10n.awaitingPayment,
-                        icon: Icons.account_balance_wallet_outlined,
-                        onTap: () => _openOrders(context, 0),
-                      ),
-                      _OrderEntry(
-                        label: context.l10n.awaitingShipment,
-                        icon: Icons.inventory_2_outlined,
-                        onTap: () => _openOrders(context, 1),
-                      ),
-                      _OrderEntry(
-                        label: context.l10n.awaitingDelivery,
-                        icon: Icons.local_shipping_outlined,
-                        onTap: () => _openOrders(context, 2),
-                      ),
-                      _OrderEntry(
-                        label: context.l10n.afterSales,
-                        icon: Icons.support_agent_rounded,
-                        onTap: () => _openPage(
-                          context,
-                          AfterSalesPage(controller: controller),
-                        ),
-                      ),
-                    ],
+                  child: _OrderShortcuts(
+                    onSelect: (status) => _openOrders(context, status),
                   ),
                 ),
               ],
@@ -490,27 +488,6 @@ class _ProfileSummaryLayout extends StatelessWidget {
         runSpacing: 10,
         children: [
           for (final child in children) SizedBox(width: width, child: child),
-        ],
-      );
-    },
-  );
-}
-
-class _ProfileActionLayout extends StatelessWidget {
-  const _ProfileActionLayout({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final textScale = MediaQuery.textScalerOf(context).scale(1);
-      final columns = textScale > 1.3 || constraints.maxWidth < 300 ? 2 : 4;
-      return Wrap(
-        runSpacing: 12,
-        children: [
-          for (final child in children)
-            SizedBox(width: constraints.maxWidth / columns, child: child),
         ],
       );
     },
@@ -830,6 +807,50 @@ class _MyQuickEntry extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _OrderShortcuts extends StatelessWidget {
+  const _OrderShortcuts({required this.onSelect});
+
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = [
+      (0, context.l10n.awaitingPayment, Icons.account_balance_wallet_outlined),
+      (1, context.l10n.awaitingShipment, Icons.inventory_2_outlined),
+      (2, context.l10n.awaitingDelivery, Icons.local_shipping_outlined),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Allow room for the label and spacing at the user's text size.
+        final tileWidth = constraints.maxWidth / entries.length;
+        final stacked =
+            tileWidth < 6 * MediaQuery.textScalerOf(context).scale(14);
+        return Flex(
+          direction: stacked ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (status, label, icon) in entries)
+              if (stacked)
+                ListTile(
+                  leading: Icon(icon, color: SaydianColors.techBlue),
+                  title: Text(label),
+                  onTap: () => onSelect(status),
+                )
+              else
+                Expanded(
+                  child: _OrderEntry(
+                    label: label,
+                    icon: icon,
+                    onTap: () => onSelect(status),
+                  ),
+                ),
+          ],
+        );
+      },
     );
   }
 }

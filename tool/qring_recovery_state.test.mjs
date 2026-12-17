@@ -26,7 +26,7 @@ function withFixture(run, transform = source => source, centralTransform = sourc
     '- (BOOL)isResolved', '- (void)connectRecoveredPeripheral:', '- (void)startAutomaticRecovery',
     '- (void)finishScan', '- (void)didScanPeripherals:', '- (void)scanPeripheralFinish',
     '- (void)scheduleRecoveryAfterDisconnect', '- (void)failConnect:',
-    '- (void)didState:', '- (void)didFailConnected:', '- (void)didBluetoothState:',
+    '- (void)didState:', '- (void)didConnectTransport:', '- (void)didFailConnected:', '- (void)didBluetoothState:',
     '- (void)resetSportReception',
   ].map(signature => method(bridge, signature)).join('\n');
   const centralMethods = [
@@ -57,7 +57,7 @@ function withFixture(run, transform = source => source, centralTransform = sourc
   }
 }
 
-for (const scenario of ['advertisement-only-name', 'registration-idempotence', 'system-connected-selection', 'automatic-failure', 'sdk-registration-failure', 'sdk-unbound-cache', 'sdk-cancelled-owner',
+for (const scenario of ['r22-cached-connected', 'r22-radio-arrives', 'advertisement-only-name', 'registration-idempotence', 'system-connected-selection', 'automatic-failure', 'sdk-registration-failure', 'sdk-unbound-cache', 'sdk-cancelled-owner',
   'explicit-failure', 'ordinary-disconnect', 'stale-callbacks', 'cancel-and-owner', 'duplicate-state',
   'unnamed-exact-recovery', 'cache-miss-discovery', 'cache-miss-timeout',
   'cache-miss-owner-cancel', 'cache-miss-target-change', 'cache-miss-power-off', 'cache-hit-pending']) {

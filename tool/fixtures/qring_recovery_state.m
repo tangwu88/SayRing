@@ -229,7 +229,7 @@ static void queueImmediate(__unused dispatch_queue_t queue, dispatch_block_t blo
 - (void)resolveCapabilities { self.resolutions++; }
 - (void)resetRemoteCamera {}
 - (void)finishCamera:(__unused id)error {}
-- (void)didConnectTransport:(__unused CBPeripheral *)peripheral {}
+- (void)scheduleConnectDeadline { self.connectDeadlineGeneration++; }
 // ACTUAL_BRIDGE_METHODS
 @end
 
@@ -283,7 +283,30 @@ static void checkCooldown(SyntheticBridge *bridge) {
 int main(int argc, const char *argv[]) { @autoreleasepool {
     NSString *scenario = argc > 1 ? @(argv[1]) : @"";
     SyntheticBridge *bridge = make();
-    if ([scenario isEqual:@"advertisement-only-name"]) {
+    if ([scenario isEqual:@"r22-cached-connected"] || [scenario isEqual:@"r22-radio-arrives"]) {
+        CBPeripheral *ring = bridge.central.connectedPeripheral;
+        ring.name = bridge.recoveryTargetName = @"SD_RING_R22";
+        bridge.featureList = nil;
+        BOOL cached = [scenario isEqual:@"r22-cached-connected"];
+        if (!cached) ring.state = CBPeripheralStateDisconnected;
+        [bridge startAutomaticRecovery];
+        check(bridge.central.connects == 1 && bridge.recoveryConnecting, @"exact R22 recovery starts once");
+        if (cached) {
+            check(bridge.events.count == 0, @"a connected iOS peripheral must not ask the user to move closer");
+        } else {
+            check([bridge.events.lastObject[@"payload"][@"status"] isEqual:@"waiting"], @"out of range remains a real wait");
+        }
+        [bridge didConnectTransport:peripheral(NSUUID.UUID.UUIDString)];
+        check(bridge.connectDeadlineGeneration == 0 && bridge.events.count == (cached ? 0 : 1),
+              @"an unrelated radio must not change the phase");
+        ring.state = CBPeripheralStateConnected;
+        [bridge.central centralManager:bridge.central.centerManager didConnectPeripheral:ring];
+        NSDictionary *event = bridge.events.lastObject;
+        check([event[@"type"] isEqual:@"recoveryState"] && [event[@"payload"][@"status"] isEqual:@"connecting"] &&
+              [event[@"payload"][@"deviceId"] isEqual:bridge.recoveryTargetID], @"transport arrival ends proximity wait for that R22");
+        check(bridge.connectDeadlineGeneration == 1 && ![bridge isResolved] && registrationCount == 1,
+              @"registration must still finish before the ring is ready");
+    } else if ([scenario isEqual:@"advertisement-only-name"]) {
         CBPeripheral *ring = peripheral(NSUUID.UUID.UUIDString);
         ring.name = nil;
         bridge.central.peripherals = [NSMutableArray array];

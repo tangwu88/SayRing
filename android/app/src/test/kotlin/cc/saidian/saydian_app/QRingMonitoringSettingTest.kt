@@ -33,6 +33,22 @@ class QRingMonitoringSettingTest {
         rejects { oxygen(30).write("bloodOxygen", 256, null) }
     }
 
+    @Test fun `HRV readback distinguishes disabled from absent and rejects ACKs and errors`() {
+        val rsp = HRVSettingRsp()
+        for (enabled in listOf(false, true)) {
+            rsp.acceptData(byteArrayOf(1, if (enabled) 1 else 0))
+            val setting = QRingMonitoringSetting.read("hrv", rsp)!!
+            assertEquals(enabled, setting.enabled)
+            assertNull(setting.intervalMap())
+            assertNull(QRingMonitoringSetting.read("stress", rsp))
+        }
+        rsp.acceptData(byteArrayOf(2, 1))
+        assertNull(QRingMonitoringSetting.read("hrv", rsp))
+        rsp.acceptData(byteArrayOf(1, 1))
+        rsp.status = 1
+        assertNull(QRingMonitoringSetting.read("hrv", rsp))
+    }
+
     @Test fun `pressure honors firmware minimum and clears SDK interval cache`() {
         val rsp = PressureSettingRsp()
         rsp.acceptData(byteArrayOf(1, 1, 5, 30))

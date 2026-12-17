@@ -8,6 +8,7 @@ import '../domain/global_commerce.dart';
 import '../l10n/global_locale_controller.dart';
 import '../services/api_client.dart';
 import '../services/app_controller.dart';
+import 'app_theme.dart';
 import 'global_shop_cart_pages.dart';
 import 'global_shop_widgets.dart';
 import 'global_shop_payment_page.dart';
@@ -639,6 +640,9 @@ class GlobalShopOrdersPage extends StatefulWidget {
 }
 
 class _GlobalShopOrdersPageState extends State<GlobalShopOrdersPage> {
+  late final Object? _owner = widget.controller.shopSession;
+  bool get _current =>
+      mounted && _owner != null && _owner == widget.controller.shopSession;
   List<Map<String, Object?>> _orders = const [];
   GlobalCommerceCapabilities _capabilities =
       GlobalCommerceCapabilities.unavailable;
@@ -665,6 +669,7 @@ class _GlobalShopOrdersPageState extends State<GlobalShopOrdersPage> {
   }
 
   Future<void> _load() async {
+    if (!_current) return;
     final generation = ++_generation;
     setState(() {
       _loading = true;
@@ -684,9 +689,12 @@ class _GlobalShopOrdersPageState extends State<GlobalShopOrdersPage> {
       };
       final values = await Future.wait<Object>([
         widget.controller.loadGlobalShopOrders(status: status, group: group),
-        widget.controller.loadGlobalCommerceCapabilities(),
+        // The order history remains readable during a market configuration outage.
+        widget.controller.loadGlobalCommerceCapabilities().catchError(
+          (Object _) => <String, Object?>{},
+        ),
       ]);
-      if (!mounted || generation != _generation) return;
+      if (!_current || generation != _generation) return;
       setState(() {
         _orders = values[0] as List<Map<String, Object?>>;
         _capabilities = GlobalCommerceCapabilities.fromJson(
@@ -710,24 +718,54 @@ class _GlobalShopOrdersPageState extends State<GlobalShopOrdersPage> {
     unawaited(_load());
   }
 
-  Future<void> _open(Map<String, Object?> order) async {
+  Future<void> _open(Map<String, Object?> order, {bool payment = false}) async {
     final id = commerceId(order['id']);
-    if (id.isEmpty) return;
+    if (!_current || id.isEmpty || (payment && !_showPayment(order, id))) {
+      return;
+    }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => GlobalShopOrderDetailPage(
-          controller: widget.controller,
-          orderId: id,
-          openProduct: widget.openProduct,
-          capabilities: _capabilities,
-        ),
+        builder: (_) => payment
+            ? GlobalShopPaymentPage(controller: widget.controller, orderId: id)
+            : GlobalShopOrderDetailPage(
+                controller: widget.controller,
+                orderId: id,
+                openProduct: widget.openProduct,
+                capabilities: _capabilities,
+              ),
       ),
     );
     if (mounted) await _load();
   }
 
+  // The list omits allowedActions for current orders. This shortcut only
+  // navigates. The payment page re-reads the order and requires explicit PAY.
+  bool _showPayment(Map<String, Object?> order, String id) =>
+      id.isNotEmpty &&
+      _capabilities.acceptsOrders &&
+      order['readOnly'] != true &&
+      order['source'] != 'legacy' &&
+      order['status'] == 'PENDING_PAYMENT' &&
+      (commerceCents(order['payableCents']) ?? 0) > 0 &&
+      (order.containsKey('allowedActions')
+          ? payableShopOrder(order, id)
+          : order['source'] == 'commerce' &&
+                order['executionOwner'] == 'NEW_SYSTEM' &&
+                order['readOnly'] == false) &&
+      widget.controller.canStartGlobalShopPayment;
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) => _current
+        ? _buildOrders(context)
+        : Scaffold(
+            appBar: AppBar(title: Text(context.l10n.myOrders)),
+            body: Center(child: Text(context.l10n.signInToShopHint)),
+          ),
+  );
+
+  Widget _buildOrders(BuildContext context) => Scaffold(
     key: const Key('global-shop-orders-page'),
     appBar: AppBar(title: Text(context.l10n.myOrders)),
     body: Column(
@@ -741,7 +779,7 @@ class _GlobalShopOrdersPageState extends State<GlobalShopOrdersPage> {
               _filterChip('payment', context.l10n.awaitingPayment),
               _filterChip('shipment', context.l10n.awaitingShipment),
               _filterChip('delivery', context.l10n.awaitingDelivery),
-              _filterChip('completed', '已完成'),
+              _filterChip('completed', context.l10n.orderCompleted),
               _filterChip('after', context.l10n.afterSales),
             ],
           ),
@@ -757,6 +795,7 @@ class _GlobalShopOrdersPageState extends State<GlobalShopOrdersPage> {
                   onRefresh: _load,
                   child: ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    physics: const AlwaysScrollableScrollPhysics(),
                     itemCount: _orders.length,
                     itemBuilder: (_, index) => _orderCard(_orders[index]),
                   ),
@@ -768,74 +807,133 @@ class _GlobalShopOrdersPageState extends State<GlobalShopOrdersPage> {
 
   Widget _filterChip(String value, String label) => Padding(
     padding: const EdgeInsets.only(right: 8),
-    child: ChoiceChip(
-      label: Text(label),
+    child: ShopFilter(
+      label: label,
       selected: _filter == value,
-      onSelected: (_) => _setFilter(value),
+      onTap: () => _setFilter(value),
     ),
   );
 
   Widget _orderCard(Map<String, Object?> order) {
     final items = commerceRows(order['items']);
-    final currencyRow = _capabilities.withCurrency(order);
+    final id = commerceId(order['id']);
+    final status = commerceText(order['status']);
+    final theme = Theme.of(context).textTheme;
+    final image = items.isEmpty
+        ? ''
+        : commerceText(items.first['imageSnapshot']);
+    final title = items
+        .take(2)
+        .map((item) {
+          final name = commerceText(item['nameSnapshot']);
+          return name.isEmpty ? context.l10n.productInfo : name;
+        })
+        .join(' · ');
+    final spec = items.length == 1
+        ? commerceText(items.first['specificationSnapshot'])
+        : '';
+    final qty = items.length == 1
+        ? commerceCents(items.first['quantity'])
+        : null;
+    final canResume = _showPayment(order, id);
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => _open(order),
+        onTap: id.isEmpty ? null : () => _open(order),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: 4,
+                spacing: 8,
                 children: [
-                  Expanded(
-                    child: Text(
-                      '${context.l10n.orderNumber} ${commerceText(order['orderNo'])}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
                   Text(
-                    _orderStatus(context, commerceText(order['status'])),
-                    style: const TextStyle(
-                      color: Color(0xFFBE092D),
+                    _orderStatus(context, status),
+                    style: theme.titleSmall?.copyWith(
+                      color: status == 'PENDING_PAYMENT'
+                          ? SaydianColors.warning
+                          : SaydianColors.techBlue,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
+                  Text(
+                    globalShopDate(context, order['createdAt']),
+                    style: theme.bodySmall,
+                  ),
                 ],
               ),
-              const SizedBox(height: 10),
-              Text(
-                items.isEmpty
-                    ? context.l10n.orderItemsUnavailable
-                    : items
-                          .map(
-                            (item) =>
-                                commerceText(item['nameSnapshot']).isNotEmpty
-                                ? commerceText(item['nameSnapshot'])
-                                : context.l10n.productInfo,
-                          )
-                          .take(2)
-                          .join(' · '),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
               Row(
                 children: [
+                  if (image.isNotEmpty) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: SizedBox.square(
+                        dimension: 68,
+                        child: GlobalShopImage(image),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
                   Expanded(
-                    child: Text(globalShopDate(context, order['createdAt'])),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          items.isEmpty
+                              ? context.l10n.orderItemsUnavailable
+                              : title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.titleSmall,
+                        ),
+                        if (spec.isNotEmpty || qty != null)
+                          Text(
+                            [
+                              if (spec.isNotEmpty) spec,
+                              if (qty != null) '× $qty',
+                            ].join('  '),
+                            style: theme.bodyMedium,
+                          ),
+                        Text(
+                          globalShopMoney(
+                            context,
+                            _capabilities.withCurrency(order),
+                            amountKey: 'payableCents',
+                          ),
+                          style: theme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                  if (id.isNotEmpty)
+                    const Icon(Icons.chevron_right, color: SaydianColors.muted),
+                ],
+              ),
+              const Divider(height: 24),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
                   Text(
-                    globalShopMoney(context, {
-                      ...currencyRow,
-                      'priceCents': order['payableCents'],
-                    }),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    '${context.l10n.orderNumber} ${commerceText(order['orderNo'])}',
+                    style: theme.bodySmall,
                   ),
-                  const Icon(Icons.chevron_right),
+                  if (canResume)
+                    OutlinedButton(
+                      key: ValueKey('global-order-resume-$id'),
+                      onPressed: () => _open(order, payment: true),
+                      child: Text(context.l10n.shopContinuePayment),
+                    ),
                 ],
               ),
             ],
@@ -866,6 +964,9 @@ class GlobalShopOrderDetailPage extends StatefulWidget {
 }
 
 class _GlobalShopOrderDetailPageState extends State<GlobalShopOrderDetailPage> {
+  late final Object? _owner = widget.controller.shopSession;
+  bool get _current =>
+      mounted && _owner != null && _owner == widget.controller.shopSession;
   Map<String, Object?>? _order;
   late GlobalCommerceCapabilities _capabilities;
   bool _loading = true;
@@ -881,6 +982,7 @@ class _GlobalShopOrderDetailPageState extends State<GlobalShopOrderDetailPage> {
   }
 
   Future<void> _load() async {
+    if (!_current) return;
     final generation = ++_generation;
     setState(() {
       _loading = true;
@@ -891,7 +993,7 @@ class _GlobalShopOrderDetailPageState extends State<GlobalShopOrderDetailPage> {
         widget.controller.loadGlobalShopOrder(widget.orderId),
         widget.controller.loadGlobalCommerceCapabilities(),
       ]);
-      if (!mounted || generation != _generation) return;
+      if (!_current || generation != _generation) return;
       setState(() {
         _order = values[0] as Map<String, Object?>;
         _capabilities = GlobalCommerceCapabilities.fromJson(
@@ -910,6 +1012,7 @@ class _GlobalShopOrderDetailPageState extends State<GlobalShopOrderDetailPage> {
   }
 
   bool _can(String action) =>
+      _current &&
       _order?['readOnly'] != true &&
       (_order?['allowedActions'] is List) &&
       (_order!['allowedActions'] as List).whereType<String>().contains(action);
@@ -950,7 +1053,7 @@ class _GlobalShopOrderDetailPageState extends State<GlobalShopOrderDetailPage> {
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !_current) return;
     setState(() => _busy = true);
     try {
       if (isReceipt) {
@@ -1010,7 +1113,7 @@ class _GlobalShopOrderDetailPageState extends State<GlobalShopOrderDetailPage> {
         ),
       ),
     );
-    if (submitted != true || text.text.trim().isEmpty || !mounted) {
+    if (submitted != true || text.text.trim().isEmpty || !_current) {
       text.dispose();
       return;
     }
@@ -1070,7 +1173,7 @@ class _GlobalShopOrderDetailPageState extends State<GlobalShopOrderDetailPage> {
         ],
       ),
     );
-    if (submitted != true || !mounted) {
+    if (submitted != true || !mounted || !_current) {
       company.dispose();
       tracking.dispose();
       return;
@@ -1107,7 +1210,17 @@ class _GlobalShopOrderDetailPageState extends State<GlobalShopOrderDetailPage> {
   ).showSnackBar(SnackBar(content: Text(value)));
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) => _current
+        ? _buildOrder(context)
+        : Scaffold(
+            appBar: AppBar(title: Text(context.l10n.orderDetails)),
+            body: Center(child: Text(context.l10n.signInToShopHint)),
+          ),
+  );
+
+  Widget _buildOrder(BuildContext context) {
     final order = _order;
     if (_loading) {
       return Scaffold(
@@ -1469,9 +1582,11 @@ class _GlobalShopOrderDetailPageState extends State<GlobalShopOrderDetailPage> {
     bool strong = false,
   }) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 5),
-    child: Row(
+    child: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      spacing: 8,
       children: [
-        Expanded(child: Text(label)),
+        Text(label),
         Text(
           globalShopMoney(context, {...currency, 'priceCents': cents}),
           style: TextStyle(

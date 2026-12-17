@@ -2343,8 +2343,12 @@ const legacyUiEnglish = <String, String>{
   "商城维护中，请稍后再试": "The shop is under maintenance. Try again later.",
   "当前版本仅支持浏览商品": "This version only supports browsing the shop.",
   "支付宝网页付款": "Use Alipay web checkout",
-  "收银台暂时无法打开，请返回订单重试":
-      "Couldn’t open checkout. Return to the order and try again.",
+  "收银台未打开，订单已保留": "Checkout didn’t open. Your order is saved.",
+  "未能打开支付宝，请确认已安装。订单已保留。":
+      "Check that Alipay is installed. Your order is saved.",
+  "重新打开收银台": "Reopen checkout",
+  "付款信息已更新，请刷新订单后重试":
+      "Payment details changed. Refresh the order and try again.",
   "返回订单": "Back to order",
   "订单信息加载失败": "Could not load order information",
   "订单号": "Order number",

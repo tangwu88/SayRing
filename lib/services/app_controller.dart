@@ -979,8 +979,13 @@ class AppController extends ChangeNotifier {
   Future<void> openGlobalShopWebPayment(
     String orderId, {
     required Future<void> Function(ShopWebCheckout) open,
+    bool Function(GlobalShopPaymentOptions, Map<String, Object?>)? review,
   }) async {
-    await _launchShopPayment(orderId: orderId, openWeb: open);
+    await _launchShopPayment(
+      orderId: orderId,
+      openWeb: open,
+      reviewWeb: review,
+    );
   }
 
   Future<AppPaymentResult?> _launchShopPayment({
@@ -988,6 +993,7 @@ class AppController extends ChangeNotifier {
     AppPaymentProvider? provider,
     String? idempotencyKey,
     Future<void> Function(ShopWebCheckout)? openWeb,
+    bool Function(GlobalShopPaymentOptions, Map<String, Object?>)? reviewWeb,
   }) async {
     final owner = session;
     final generation = _sessionGeneration;
@@ -1012,15 +1018,23 @@ class AppController extends ChangeNotifier {
     }
     _globalShopPaymentLaunching = true;
     try {
-      final options = await loadGlobalShopPaymentOptions(
-        includeWeb: provider == null,
-      );
+      // The order and available channels are independent, fresh reads. Let
+      // the checkout UI compare this same snapshot to the confirmed amount
+      // before creating an intent, without a second round of network calls.
+      final fresh = await Future.wait<Object>([
+        loadGlobalShopPaymentOptions(includeWeb: provider == null),
+        loadGlobalShopOrder(orderId),
+      ]);
+      final options = fresh.first as GlobalShopPaymentOptions;
+      final order = fresh.last as Map<String, Object?>;
       requireCurrent();
+      if (order['id'] != orderId) {
+        throw const ApiException('订单状态已更新，请刷新后查看');
+      }
+      if (reviewWeb != null && !reviewWeb(options, order)) return null;
       if (!options.canCheckout) {
         throw const ApiException('当前支付方式暂不可用，请稍后再试');
       }
-      final order = await loadGlobalShopOrder(orderId);
-      requireCurrent();
       if (!payableShopOrder(order, orderId) ||
           order['currency'] != options.capabilities.currency) {
         throw const ApiException('订单状态已更新，请刷新后查看');
@@ -1776,7 +1790,9 @@ class AppController extends ChangeNotifier {
   int _careInvitationPollBackoffIndex = 0;
   bool _appIsForeground = true;
   Timer? _deviceDetailsPollTimer;
-  bool _deviceDetailsRefreshing = false;
+  Object? _deviceDetailsRequest;
+  bool get _deviceDetailsRefreshing => _deviceDetailsRequest != null;
+  Object? _watchHistoryFollowUp;
   bool _deviceDetailsRefreshQueued = false;
   Timer? _measurementTimeout;
   // 同账号同指标也可能连续重测，不能仅靠 session/metric 区分迟到的启动或停止回包。
@@ -1876,12 +1892,53 @@ class AppController extends ChangeNotifier {
   bool isWearableRecovering = false;
   Timer? _wearableRecoveryRetryTimer;
   int _wearableRecoveryRetryAttempt = 0;
+  Timer? _ringProximityTimer;
+  bool get _iosQRingRecovery =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      rememberedDevice?.sdkSource == WearableSdkSource.qring;
   String? _wearableRecoveryMessage;
   String? get wearableRecoveryMessage => _wearableRecoveryMessage == null
       ? null
       : _deviceStatusCopy(_wearableRecoveryMessage!);
-  set wearableRecoveryMessage(String? value) =>
-      _wearableRecoveryMessage = value;
+  set wearableRecoveryMessage(String? value) {
+    _ringProximityTimer?.cancel();
+    _ringProximityTimer = null;
+    _wearableRecoveryMessage = value;
+  }
+
+  // Do not infer distance from a link transition. An iOS ring may already be
+  // in range while its SDK registration and capability handshake finish.
+  void _showProximityWait() {
+    const prompt = '等待戒指靠近，靠近后会自动连接';
+    if (!_iosQRingRecovery) {
+      wearableRecoveryMessage = prompt;
+      return;
+    }
+    if (_ringProximityTimer != null || _wearableRecoveryMessage == prompt) {
+      return;
+    }
+    wearableRecoveryMessage = null;
+    final target = rememberedDevice?.id;
+    final owner = _sessionGeneration;
+    final recovery = _wearableRestoreGeneration;
+    _ringProximityTimer = Timer(const Duration(seconds: 3), () {
+      _ringProximityTimer = null;
+      if (_disposed ||
+          owner != _sessionGeneration ||
+          recovery != _wearableRestoreGeneration ||
+          _wearableRecoverySuspended ||
+          !isWearableRecovering ||
+          !_canRecoverRememberedDevice ||
+          rememberedDevice?.id != target ||
+          connectedDevice != null) {
+        return;
+      }
+      wearableRecoveryMessage = prompt;
+      notifyListeners();
+    });
+  }
+
   String _activeHealthOwner = 'anonymous';
   ({DeviceInfo device, int generation})? _accountWearableResume;
   DeviceInfo? _latestDeviceDetails;
@@ -2696,18 +2753,8 @@ class AppController extends ChangeNotifier {
         expectedGeneration: sessionGeneration,
       );
     }
-    if (session != null && _privacyConsentGranted) {
-      try {
-        await _notificationService.activateAfterPrivacyConsent();
-        notificationPermissionEnabled = await _notificationService
-            .isPermissionEnabled();
-      } catch (_) {
-        notificationPermissionEnabled = false;
-      }
-    } else {
-      notificationPermissionEnabled = false;
-    }
-    if (_notificationStorageReady) await _refreshNotificationInboxState();
+    // Subscribe after the health owner is known, before starting restoration.
+    // The push permission check and inbox must not delay the BLE handshake.
     try {
       _wearableEvents = _wearable.events.listen(
         _handleWearableEvent,
@@ -2724,6 +2771,8 @@ class AppController extends ChangeNotifier {
       await _updateWearableRecoveryContext();
       unawaited(restoreWearableConnection());
     }
+    await _refreshPushPermission();
+    if (_notificationStorageReady) await _refreshNotificationInboxState();
     unawaited(refreshReadOnlyHealthFeatures());
     isBooting = false;
     notifyListeners();
@@ -4498,6 +4547,41 @@ class AppController extends ChangeNotifier {
     return true;
   }
 
+  // A W9 ECG or U19 measurement can finish after the SDK has already read
+  // that part of history. Merge the burst, then issue at most one extra read
+  // for this connection. A notice during the extra read must not loop.
+  Future<void> _followUpWatchHistory(String deviceId) async {
+    final idle = _deviceSyncIdle;
+    if (idle == null || _watchHistoryFollowUp != null) return;
+    final token = Object();
+    _watchHistoryFollowUp = token;
+    final generation = _deviceSyncGeneration;
+    final owner = _sessionGeneration;
+    bool current() =>
+        identical(token, _watchHistoryFollowUp) &&
+        _isDeviceSyncCurrent(generation, deviceId, owner);
+    try {
+      await idle.future;
+      // The initial read schedules sport history on completion. Let the
+      // existing reader release the device before requesting another window.
+      await Future<void>.delayed(Duration.zero);
+      if (!current()) return;
+      await _sportHistoryRefresh?.$3;
+      if (!current() ||
+          !_appIsForeground ||
+          _firstRingBindingPending ||
+          _deviceSyncErrorMessage != null ||
+          deviceState != DeviceConnectionState.ready) {
+        return;
+      }
+      if (await _syncDeviceData(deviceId, initial: true)) {
+        unawaited(synchronizeCloud());
+      }
+    } finally {
+      if (identical(token, _watchHistoryFollowUp)) _watchHistoryFollowUp = null;
+    }
+  }
+
   Future<bool> syncDeviceData() async {
     final device = connectedDevice;
     if (device == null) {
@@ -4743,11 +4827,15 @@ class AppController extends ChangeNotifier {
               .toList()
             ..sort();
       final readStartedAt = DateTime.now();
-      final signature = jsonEncode([
+      final firmware = connectedDevice?.firmwareVersion;
+      final qring = connectedDevice?.sdkSource == WearableSdkSource.qring;
+      String historySignature(List<String> metrics) => jsonEncode([
         readStartedAt.timeZoneOffset.inMinutes,
-        connectedDevice?.firmwareVersion,
-        historyMetrics,
+        firmware,
+        metrics,
+        if (qring) 'qring-trends-v2',
       ]);
+      final signature = historySignature(historyMetrics);
       DeviceHistorySyncCheckpoint? checkpoint;
       if (canUseWindow) {
         try {
@@ -4947,13 +5035,29 @@ class AppController extends ChangeNotifier {
         if (canUseWindow &&
             receivedRecords is WearableSyncResult &&
             receivedRecords.historyDays == (recentOnly ? 2 : 7)) {
+          // QRing may confirm HRV and stress after the time handshake. Only a
+          // complete seven-day response can extend the full-history checkpoint.
+          final completedMetrics = historyMetrics.toSet();
+          if (qring && !recentOnly) {
+            for (final metric in const [
+              HealthMetric.hrv,
+              HealthMetric.stress,
+            ]) {
+              if (receivedRecords.statuses.containsKey(metric.wireName) &&
+                  capabilities?.supports(metric) == true) {
+                completedMetrics.add(metric.wireName);
+              }
+            }
+          }
           final now = DateTime.now();
           await (checkpointStore as DeviceHistorySyncStore)
               .writeDeviceHistorySync(
                 deviceId,
                 jsonEncode(
                   DeviceHistorySyncCheckpoint(
-                    signature: signature,
+                    signature: historySignature(
+                      completedMetrics.toList()..sort(),
+                    ),
                     fullAt: recentOnly ? checkpoint!.fullAt : readStartedAt,
                     latestAt: now,
                   ).toJson(),
@@ -5141,6 +5245,9 @@ class AppController extends ChangeNotifier {
       connectedDevice?.id == deviceId;
 
   void _invalidateDeviceSync() {
+    _deviceDetailsRequest = null;
+    _deviceDetailsRefreshQueued = false;
+    _watchHistoryFollowUp = null;
     _coolWearCapabilityHistoryRetry = null;
     _coolWearCapabilityHistoryRetryUsed = false;
     final receiptWaiter = _ringInitializationReceiptWaiter;
@@ -5427,9 +5534,13 @@ class AppController extends ChangeNotifier {
       if (!isCurrent()) return;
       _wearableRecoverySuspended = false;
       isWearableRecovering = _canRecoverRememberedDevice;
-      wearableRecoveryMessage = _rememberedDeviceConfirmationMessage != null
-          ? '正在确认并重新连接保存的戒指'
-          : '正在重新连接，戒指靠近后会自动连接';
+      if (_iosQRingRecovery && isWearableRecovering) {
+        _showProximityWait();
+      } else {
+        wearableRecoveryMessage = _rememberedDeviceConfirmationMessage != null
+            ? '正在确认并重新连接保存的戒指'
+            : '正在重新连接，戒指靠近后会自动连接';
+      }
       notifyListeners();
       if (previous != null &&
           previous.sdkSource == WearableSdkSource.qring &&
@@ -5493,10 +5604,12 @@ class AppController extends ChangeNotifier {
       await restoreWearableConnection();
     } catch (_) {
       if (!isCurrent()) return;
-      if (!disconnected) _wearableNeedsDisconnect = true;
-      wearableRecoveryMessage = disconnected
-          ? '等待戒指靠近，靠近后会自动连接'
-          : '正在结束上次连接，请稍后重新连接';
+      if (!disconnected) {
+        _wearableNeedsDisconnect = true;
+        wearableRecoveryMessage = '正在结束上次连接，请稍后重新连接';
+      } else if (connectedDevice == null) {
+        _showProximityWait();
+      }
     } finally {
       if (isCurrent()) {
         _wearableRecoverySuspended = false;
@@ -5546,12 +5659,21 @@ class AppController extends ChangeNotifier {
     }
     final sessionGeneration = _sessionGeneration;
     final deviceSession = _connectedDeviceSessionGeneration;
+    // A reconnect may preserve both account and device ID. Only the poll
+    // that still owns the current connection may update or retire it.
+    final request = Object();
+    _deviceDetailsRequest = request;
+    // The same device can complete native recovery while an earlier poll
+    // is pending. Its retired null must not restart an already healthy link.
+    final router = bridge is RoutedWearableBridge ? bridge : null;
+    final connection = router?.connectionGeneration;
     bool isCurrent() =>
         !_disposed &&
+        identical(request, _deviceDetailsRequest) &&
+        connection == router?.connectionGeneration &&
         sessionGeneration == _sessionGeneration &&
         deviceSession == _connectedDeviceSessionGeneration &&
         connectedDevice?.id == current.id;
-    _deviceDetailsRefreshing = true;
     _deviceDetailsRefreshQueued = false;
     try {
       final details = await (bridge as WearableDeviceDetailsBridge)
@@ -5599,8 +5721,10 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return false;
     } finally {
-      _deviceDetailsRefreshing = false;
-      _flushCoolWearCapabilityHistoryRetry();
+      if (identical(request, _deviceDetailsRequest)) {
+        _deviceDetailsRequest = null;
+        _flushCoolWearCapabilityHistoryRetry();
+      }
     }
   }
 
@@ -6848,10 +6972,13 @@ class AppController extends ChangeNotifier {
     _wearableRecoveryRetryTimer?.cancel();
     _wearableRecoveryRetryTimer = null;
     final generation = _wearableRestoreGeneration;
+    final continuing = isWearableRecovering && _iosQRingRecovery;
     isWearableRecovering = _canRecoverRememberedDevice;
-    wearableRecoveryMessage = isWearableRecovering
-        ? '等待戒指靠近，靠近后会自动连接'
-        : _rememberedDeviceConfirmationMessage;
+    if (!isWearableRecovering) {
+      wearableRecoveryMessage = _rememberedDeviceConfirmationMessage;
+    } else if (!continuing) {
+      _showProximityWait();
+    }
     if (_rememberedDeviceConfirmationMessage != null) {
       notifyListeners();
       return;
@@ -8068,6 +8195,31 @@ class AppController extends ChangeNotifier {
     syncDiagnostics.flushPending();
   }
 
+  Future<void> _refreshPushPermission() async {
+    final generation = _sessionGeneration;
+    var enabled = false;
+    if (session != null && _privacyConsentGranted) {
+      try {
+        await _notificationService.activateAfterPrivacyConsent();
+        enabled = await _notificationService.isPermissionEnabled();
+      } catch (_) {
+        // Optional push must not block local data or wearable recovery.
+      }
+    }
+    if (_isCurrentSessionGeneration(generation)) {
+      notificationPermissionEnabled = enabled;
+    }
+  }
+
+  Future<void> _resumeWearable(int generation) async {
+    if (!_appIsForeground || !_isCurrentSessionGeneration(generation)) return;
+    await restoreWearableConnection();
+    if (!_appIsForeground || !_isCurrentSessionGeneration(generation)) return;
+    if (!_flushCoolWearCapabilityHistoryRetry()) {
+      await refreshConnectedDeviceDetails(quiet: true);
+    }
+  }
+
   Future<void> handleAppResumed() async {
     final cycleGeneration = _sessionGeneration;
     final cycleOwner = cycles.owner;
@@ -8098,18 +8250,8 @@ class AppController extends ChangeNotifier {
       _wearableRecoverySuspended = false;
       await _updateWearableRecoveryContext();
     }
-    if (session != null && _privacyConsentGranted) {
-      try {
-        await _notificationService.activateAfterPrivacyConsent();
-        notificationPermissionEnabled = await _notificationService
-            .isPermissionEnabled();
-      } catch (_) {
-        notificationPermissionEnabled = false;
-      }
-    } else {
-      notificationPermissionEnabled = false;
-    }
-    final operations = <Future<void>>[restoreWearableConnection()];
+    final operations = <Future<void>>[_resumeWearable(cycleGeneration)];
+    await _refreshPushPermission();
     if (session != null) {
       operations.addAll([
         refreshCareInvitations(),
@@ -8118,8 +8260,6 @@ class AppController extends ChangeNotifier {
       unawaited(_registerPushDevice(resetBackoff: true));
     }
     await Future.wait(operations);
-    _flushDeviceDetailsRefresh();
-    await refreshConnectedDeviceDetails(quiet: true);
     _scheduleDeviceDetailsPoll();
     _scheduleCareInvitationPoll(const Duration(seconds: 30));
     if (!_disposed) notifyListeners();
@@ -10117,15 +10257,20 @@ class AppController extends ChangeNotifier {
           event.payload['deviceId'] == rememberedDevice?.id &&
           connectedDevice == null) {
         isWearableRecovering = event.payload['status'] != 'connected';
-        wearableRecoveryMessage = isWearableRecovering
-            ? switch (event.payload['status']) {
-                'pairing' => '请确认系统蓝牙配对',
-                'pairingFailed' => '蓝牙配对未完成，请确认系统提示',
-                'bluetoothOff' => '蓝牙已关闭，打开后自动连接',
-                'connecting' => '正在连接戒指',
-                _ => '等待戒指靠近，靠近后会自动连接',
-              }
-            : null;
+        switch (event.payload['status']) {
+          case 'connected':
+            wearableRecoveryMessage = null;
+          case 'pairing':
+            wearableRecoveryMessage = '请确认系统蓝牙配对';
+          case 'pairingFailed':
+            wearableRecoveryMessage = '蓝牙配对未完成，请确认系统提示';
+          case 'bluetoothOff':
+            wearableRecoveryMessage = '蓝牙已关闭，打开后自动连接';
+          case 'connecting':
+            wearableRecoveryMessage = _iosQRingRecovery ? null : '正在连接戒指';
+          default:
+            _showProximityWait();
+        }
       }
     } else if (event.type == 'capabilitiesUpdated') {
       if (connectedDevice != null) {
@@ -10235,10 +10380,19 @@ class AppController extends ChangeNotifier {
       }
     } else if (event.type == 'healthDataReady') {
       final device = connectedDevice;
-      if (device != null &&
-          _connectedDeviceSessionGeneration == _sessionGeneration &&
-          !isDeviceHistorySyncing) {
+      final target = event.payload['deviceId'];
+      if (device == null ||
+          _connectedDeviceSessionGeneration != _sessionGeneration ||
+          (target != null && target != device.id)) {
+        return;
+      }
+      if (!isDeviceHistorySyncing) {
         unawaited(_syncInitialDeviceData(device.id));
+      } else if (target == device.id &&
+          (device.sdkSource == WearableSdkSource.urion ||
+              (device.sdkSource == WearableSdkSource.veepoo &&
+                  event.payload['metric'] == 'ecg'))) {
+        unawaited(_followUpWatchHistory(device.id));
       }
     } else if (event.type == 'measurementProgress') {
       if (!_matchesActiveMeasurementEvent(event.payload)) return;
@@ -10394,9 +10548,11 @@ class AppController extends ChangeNotifier {
       }
       if (!_wearableRecoverySuspended && _wearableAccountRecoveryAllowed) {
         isWearableRecovering = _canRecoverRememberedDevice;
-        wearableRecoveryMessage = isWearableRecovering
-            ? '等待戒指靠近，靠近后会自动连接'
-            : _rememberedDeviceConfirmationMessage;
+        if (isWearableRecovering) {
+          _showProximityWait();
+        } else {
+          wearableRecoveryMessage = _rememberedDeviceConfirmationMessage;
+        }
         // The native SDK has a bounded lease for this exact saved target.
         // Its expiry first retires that owner, then sends a controller event.
         final sdkOwnsRecovery =
@@ -10924,6 +11080,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     syncDiagnostics.dispose();
+    _ringProximityTimer?.cancel();
     ++_wechatLoginGeneration;
     if (isWechatLoginInProgress) unawaited(_wechatAuthBridge.cancel());
     _disposed = true;

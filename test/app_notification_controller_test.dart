@@ -213,6 +213,45 @@ void main() {
     },
   );
 
+  test(
+    'bluetooth recovery starts before a slow push check at boot and resume',
+    () async {
+      final notifications = _PendingPush();
+      final bridge = _RecoveryWearable();
+      final vault = MemorySessionVault()
+        ..privacyConsentGranted = true
+        ..session = Session(
+          accessToken: 'synthetic-access',
+          refreshToken: 'synthetic-refresh',
+          expiresAt: _futureExpiry,
+          memberId: '100',
+          displayName: 'Persisted',
+        );
+      final controller = AppController(
+        vault,
+        _NotificationApi(),
+        MemoryHealthStore(),
+        bridge,
+        notificationService: notifications,
+      );
+      addTearDown(controller.dispose);
+      for (final run in [controller.initialize, controller.handleAppResumed]) {
+        final count = bridge.restores;
+        notifications.started = Completer<void>();
+        notifications.release = Completer<void>();
+        final pending = run();
+        await notifications.started.future;
+        await pumpEventQueue();
+        final duringPush = bridge.restores;
+        notifications.release.complete();
+        await pending;
+        await pumpEventQueue();
+        expect(duringPush, count + 1);
+        expect(bridge.restores, count + 1);
+      }
+    },
+  );
+
   test('persisted upgrade account adopts legacy health data once', () async {
     final vault = MemorySessionVault()
       ..session = Session(
@@ -1968,4 +2007,27 @@ class _NoNotificationApi extends Fake implements SaydianApi {
 class _NotificationWearable extends Fake implements WearableBridge {
   @override
   Stream<WearableEvent> get events => const Stream.empty();
+}
+
+class _RecoveryWearable extends _NotificationWearable
+    implements WearableConnectionRecoveryBridge {
+  int restores = 0;
+
+  @override
+  Future<DeviceInfo?> restoreConnection({
+    required WearableUserProfile profile,
+  }) async {
+    restores++;
+    return null;
+  }
+}
+
+class _PendingPush extends _FakeNotificationService {
+  late Completer<void> started;
+  late Completer<void> release;
+  @override
+  Future<void> activateAfterPrivacyConsent() async {
+    if (!started.isCompleted) started.complete();
+    await release.future;
+  }
 }

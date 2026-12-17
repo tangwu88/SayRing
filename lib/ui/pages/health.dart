@@ -824,6 +824,20 @@ class _HealthRow extends StatelessWidget {
       HealthMetric.sleep => const Color(0xFF8C7CF0),
       _ => SaydianColors.green,
     };
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final reading = [
+      Text(
+        recordedEcg
+            ? uiCopy(context, '已记录')
+            : _healthDisplayValue(record, controller),
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+      ),
+      if (unit.isNotEmpty)
+        Text(
+          unit,
+          style: const TextStyle(color: SaydianColors.muted, fontSize: 14),
+        ),
+    ];
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -855,10 +869,16 @@ class _HealthRow extends StatelessWidget {
                       context.l10n.metricName(metric),
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
+                    if (largeText)
+                      Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: reading,
+                      ),
                     const SizedBox(height: 4),
                     Text(
                       status,
-                      maxLines: 2,
+                      maxLines: largeText ? null : 2,
                       style: const TextStyle(
                         color: SaydianColors.muted,
                         fontSize: 14,
@@ -867,29 +887,13 @@ class _HealthRow extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    recordedEcg
-                        ? uiCopy(context, '已记录')
-                        : _healthDisplayValue(record, controller),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  if (unit.isNotEmpty)
-                    Text(
-                      unit,
-                      style: const TextStyle(
-                        color: SaydianColors.muted,
-                        fontSize: 14,
-                      ),
-                    ),
-                ],
-              ),
+              if (!largeText) ...[
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: reading,
+                ),
+              ],
               const SizedBox(width: 8),
               const Icon(Icons.chevron_right_rounded),
             ],

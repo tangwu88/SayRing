@@ -18,6 +18,7 @@ class SafeNetworkImage extends Image {
     super.fit,
     super.alignment,
     super.errorBuilder,
+    super.frameBuilder,
     super.loadingBuilder,
     super.semanticLabel,
     super.excludeFromSemantics,

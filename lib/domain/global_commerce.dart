@@ -105,6 +105,8 @@ class GlobalShopPaymentOptions {
   final Set<String> nativeChannels;
   final GlobalCommerceCapabilities browser;
 
+  bool get onlyWap => nativeChannels.isEmpty && webChannel() == 'alipay_wap';
+
   bool get canCheckout =>
       allowsNative('alipay_app') || allowsNative('wechat_app') || allowsWeb();
 

@@ -1,5 +1,22 @@
 part of '../pages.dart';
 
+Future<void> _openShopHome(
+  BuildContext context,
+  AppController controller,
+) async {
+  if (!controller.mallVisible) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      settings: const RouteSettings(name: 'shop-home'),
+      builder: (_) => ShopHomePage(
+        controller: controller,
+        ordersPageBuilder: (_) =>
+            OrdersPage(controller: controller, initialStatus: null),
+      ),
+    ),
+  );
+}
+
 class AfterSalesPage extends StatefulWidget {
   const AfterSalesPage({
     required this.controller,

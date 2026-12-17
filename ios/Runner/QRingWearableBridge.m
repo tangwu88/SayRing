@@ -82,6 +82,7 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *syncRecords;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *syncStatuses;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSMutableIndexSet *> *syncCompletedDays;
+@property(nonatomic) BOOL receivedPressureDay;
 @property(nonatomic, copy, nullable) NSString *activeMetric;
 @property(nonatomic, copy, nullable) NSString *activeSportMode;
 @property(nonatomic, assign) NSInteger activeSportType;
@@ -105,6 +106,10 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
 @property(nonatomic, assign) BOOL remoteCameraActive;
 @property(nonatomic, assign) NSUInteger remoteCameraEpoch;
 @property(nonatomic) NSUInteger monitoringPoisonGeneration;
+@property(nonatomic) NSUInteger trendGeneration;
+@property(nonatomic, copy) NSString *trendDevice;
+@property(nonatomic, copy) NSString *trendOwner;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *trendReadbacks;
 @property(nonatomic, strong) NSNumber *factoryResetGeneration;
 @property(nonatomic, strong) NSNumber *factoryInitializingGeneration;
 @property(nonatomic, strong) NSNumber *factoryTimeHandshakeGeneration;
@@ -349,7 +354,11 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
     self.connectionGeneration++;
     self.recoveryConnecting = YES;
     RingControlTrace(@"connection-requested", @{@"recovery": @YES});
-    [self emit:@"recoveryState" payload:@{@"status": @"waiting", @"deviceId": self.connectedID}];
+    // A cached peripheral may still be connected. It goes straight to SDK
+    // registration in QCCentralManager, with no proximity wait in between.
+    if (peripheral.state != CBPeripheralStateConnected) {
+        [self emit:@"recoveryState" payload:@{@"status": @"waiting", @"deviceId": self.connectedID}];
+    }
     // A genuine pending CoreBluetooth request remains indefinite until proximity.
     [self.central connect:peripheral timeout:0 deviceType:QCDeviceTypeRing];
 }
@@ -884,6 +893,23 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
     return value;
 }
 
+// Scope switch evidence to this handshake. NO is an unanswered probe, not a disabled switch.
+- (NSMutableDictionary<NSString *, NSNumber *> *)trendScope {
+    if (!self.trendReadbacks || self.trendGeneration != self.connectionGeneration ||
+        ![self.trendDevice isEqual:self.connectedID] || ![self.trendOwner isEqual:(self.recoveryContext ?: @"")]) {
+        self.trendGeneration = self.connectionGeneration;
+        self.trendDevice = self.connectedID;
+        self.trendOwner = self.recoveryContext ?: @"";
+        self.trendReadbacks = [NSMutableDictionary dictionary];
+    }
+    return self.trendReadbacks;
+}
+
+- (BOOL)hasTrend:(NSString *)metric {
+    NSString *feature = [metric isEqual:@"hrv"] ? QCBandFeatureHRV : QCBandFeatureStress;
+    return [self feature:feature] || [[self trendScope][metric] boolValue];
+}
+
 - (NSDictionary *)capabilities {
     NSMutableArray *metrics = [NSMutableArray arrayWithArray:@[@"steps", @"distance", @"calories", @"sleep", @"heart_rate"]];
     NSMutableArray *manual = [NSMutableArray array];
@@ -898,13 +924,13 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
         [metrics addObject:@"blood_pressure"];
         if (appManual) { [manual addObject:@"blood_pressure"]; }
     }
-    if ([self feature:QCBandFeatureStress]) {
+    if ([self hasTrend:@"stress"]) {
         [metrics addObject:@"stress"];
-        if (appManual) { [manual addObject:@"stress"]; }
+        if (appManual && [self feature:QCBandFeatureStress]) { [manual addObject:@"stress"]; }
     }
-    if ([self feature:QCBandFeatureHRV]) {
+    if ([self hasTrend:@"hrv"]) {
         [metrics addObject:@"hrv"];
-        if (appManual) { [manual addObject:@"hrv"]; }
+        if (appManual && [self feature:QCBandFeatureHRV]) { [manual addObject:@"hrv"]; }
     }
     if ([self feature:QCBandFeatureTemperature]) {
         [metrics addObject:@"body_temperature"];
@@ -1223,6 +1249,7 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
 - (void)advanceSyncDay:(NSInteger)day phase:(NSInteger)phase {
     if (phase == 0) [self syncDay:day phase:1];
     else if (phase == 1) [self syncDay:day + 1 phase:0];
+    else if (day == 0 && phase == 3) [self syncTrends];
     else if (phase < 6) [self syncDay:day phase:phase + 1];
     else [self syncDay:day + 1 phase:2];
 }
@@ -1268,6 +1295,7 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
     [self.syncRecords removeAllObjects];
     self.syncStatuses = [NSMutableDictionary dictionary];
     self.syncCompletedDays = [NSMutableDictionary dictionary];
+    self.receivedPressureDay = NO;
     for (NSString *metric in [self capabilities][@"metrics"]) {
         if (SRActivitySleepMetricAllowed(metric)) self.syncStatuses[metric] = @"pending";
     }
@@ -1282,7 +1310,7 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
     if (!self.pendingSync) { return; }
     if (day >= 7) {
         if (phase == 0) [self syncDay:0 phase:2];
-        else [self finishHealthSync];
+        else [self finishWithScheduledStressIfNeeded];
         return;
     }
     if (phase >= 7) { [self syncDay:day + 1 phase:2]; return; }
@@ -1424,9 +1452,10 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
             break;
         }
         case 4: {
-            if (![self feature:QCBandFeatureStress]) { [self advanceSyncDay:day phase:4]; return; }
+            if (![self hasTrend:@"stress"]) { [self advanceSyncDay:day phase:4]; return; }
             [QCSDKCmdCreator getPressureSamplesWithDayIndexes:@[@(day)] finished:^(NSArray<QCPressureDayModel *> *days, NSError *error) {
                 if (!current()) { return; }
+                if (days.count) weakSelf.receivedPressureDay = YES;
                 if (!error) for (QCPressureDayModel *model in days) {
                     for (QCPressureSampleModel *sample in model.samples) {
                         [weakSelf addSingle:@"stress" date:sample.time value:sample.value unit:@"" minimum:1 maximum:100];
@@ -1438,7 +1467,7 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
             break;
         }
         case 5: {
-            if (![self feature:QCBandFeatureHRV]) { [self advanceSyncDay:day phase:5]; return; }
+            if (![self hasTrend:@"hrv"]) { [self advanceSyncDay:day phase:5]; return; }
             [QCSDKCmdCreator getHRVSamplesWithDayIndexes:@[@(day)] finished:^(NSArray<QCHRVDayModel *> *days, NSError *error) {
                 if (!current()) { return; }
                 if (!error) for (QCHRVDayModel *model in days) {
@@ -1469,6 +1498,79 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
     }
 }
 
+// Some QRing rings return seven successful but empty 0x7B lists. Their data
+// is on the scheduled-stress channel. A real 0x7B day (even all zero) wins.
+// Probe once at the end so no optional read can hold up activity or HRV.
+- (void)finishWithScheduledStressIfNeeded {
+    if (!self.pendingSync || self.receivedPressureDay ||
+        ![self.syncStatuses[@"stress"] isEqual:@"no_data"] || self.syncCompletedDays[@"stress"].count != 7 ||
+        ![self isResolved] || ![self hasTrend:@"stress"] || !SRActivitySleepMetricAllowed(@"stress")) {
+        [self finishHealthSync];
+        return;
+    }
+    self.syncStatuses[@"stress"] = @"pending";
+    NSUInteger sync = self.syncGeneration, phase = ++self.syncPhaseGeneration;
+    NSDictionary *scope = [self trendScope];
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = NSTimeZone.defaultTimeZone;
+    NSDate *today = [calendar startOfDayForDate:NSDate.date];
+    __weak typeof(self) weakSelf = self;
+    BOOL (^active)(void) = ^BOOL{
+        return weakSelf.pendingSync && weakSelf.syncGeneration == sync && weakSelf.syncPhaseGeneration == phase;
+    };
+    [QCSDKCmdCreator getSchedualStressDataWithDates:@[@0,@1,@2,@3,@4,@5,@6] finished:^(NSArray *models, NSError *error) {
+        QRingOnMain(^{
+            if (!active()) return;
+            if (!error && [weakSelf isResolved] && scope == [weakSelf trendScope] &&
+                SRActivitySleepMetricAllowed(@"stress") && [weakSelf hasTrend:@"stress"]) {
+                BOOL valid = [weakSelf appendScheduledStress:models calendar:calendar today:today];
+                [weakSelf noteHistory:@"stress" day:0 failed:!valid];
+            }
+            [weakSelf finishHealthSync];
+        });
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (active()) [weakSelf finishHealthSync]; // pending becomes partial, never a complete checkpoint
+    });
+}
+
+// QCStressModel uses a local yyyy-MM-dd and a spacing in seconds. The result
+// can omit whole days. Never assign a date from the position in the reply.
+- (BOOL)appendScheduledStress:(NSArray *)models calendar:(NSCalendar *)calendar today:(NSDate *)today {
+    if (![models isKindOfClass:NSArray.class]) return NO;
+    NSDateFormatter *format = [NSDateFormatter new];
+    format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    format.calendar = calendar;
+    format.timeZone = calendar.timeZone;
+    format.dateFormat = @"yyyy-MM-dd";
+    NSMutableDictionary<NSString *, NSDate *> *requested = [NSMutableDictionary dictionary];
+    for (NSInteger i = 0; i < 7; i++) {
+        NSDate *start = [calendar dateByAddingUnit:NSCalendarUnitDay value:-i toDate:today options:0];
+        requested[[format stringFromDate:start]] = start;
+    }
+    BOOL valid = YES;
+    for (QCStressModel *model in models) {
+        if (![model isKindOfClass:QCStressModel.class] || ![model.date isKindOfClass:NSString.class] ||
+            ![model.stresses isKindOfClass:NSArray.class]) { valid = NO; continue; }
+        NSDate *start = requested[model.date];
+        NSInteger interval = model.secondInterval;
+        if (!start || interval <= 0 || interval > 86400) { valid = NO; continue; }
+        [requested removeObjectForKey:model.date];
+        NSDate *end = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:start options:0];
+        for (NSUInteger i = 0; i < model.stresses.count; i++) {
+            NSDate *at = [start dateByAddingTimeInterval:i * (NSTimeInterval)interval];
+            if ([at compare:end] != NSOrderedAscending) break;
+            NSNumber *value = model.stresses[i];
+            if (!QRingNumberInRange(value, 0, 100) ||
+                CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID() ||
+                value.doubleValue != value.integerValue) { valid = NO; continue; }
+            if (value.integerValue == 0) continue;
+            [self addSingle:@"stress" date:at value:value.doubleValue unit:@"" minimum:1 maximum:100];
+        }
+    }
+    return valid;
+}
+
 - (void)finishHealthSync {
     FlutterResult result = self.pendingSync;
     self.pendingSync = nil;
@@ -1478,23 +1580,95 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
     if (result) { result(@{@"records": self.syncRecords.copy, @"statuses": self.syncStatuses.copy ?: @{}}); }
 }
 
+// Keep the activity/sleep fast path. Only probe unadvertised features, once per connection,
+// and only after sync passed initialization and the read policy allows the metric.
+- (void)syncTrends {
+    NSMutableArray *missing = [NSMutableArray array];
+    if (self.monitoringPoisonGeneration != self.connectionGeneration) {
+        for (NSString *metric in @[@"stress", @"hrv"]) {
+            if (SRActivitySleepMetricAllowed(metric) && ![self hasTrend:metric] && ![self trendScope][metric]) {
+                [missing addObject:metric];
+            }
+        }
+    }
+    if (!missing.count) { [self syncDay:0 phase:4]; return; }
+    NSUInteger sync = self.syncGeneration, phase = ++self.syncPhaseGeneration;
+    __weak typeof(self) weakSelf = self;
+    [self readSwitches:missing scope:[self trendScope] values:[NSMutableDictionary dictionary]
+        active:^BOOL {
+            return weakSelf.pendingSync && sync == weakSelf.syncGeneration && phase == weakSelf.syncPhaseGeneration;
+        } finish:^(NSDictionary *values) {
+            if (!values) { [weakSelf finishTimedOutHealthSyncForGeneration:sync]; return; }
+            for (NSString *metric in values) {
+                if (SRActivitySleepMetricAllowed(metric)) weakSelf.syncStatuses[metric] = @"pending";
+            }
+            [weakSelf syncDay:0 phase:4];
+        }];
+}
+
 - (void)readAutoSettings:(FlutterResult)result {
     if (![self isResolved]) { result([self error:@"NOT_CONNECTED" message:@"请先连接戒指"]); return; }
-    NSMutableDictionary *values = [NSMutableDictionary dictionary];
+    NSMutableArray *types = [NSMutableArray arrayWithObject:@"heartRate"];
+    if ([self feature:QCBandFeatureBloodOxygen]) [types addObject:@"bloodOxygen"];
+    for (NSString *metric in @[@"stress", @"hrv"]) {
+        if (SRActivitySleepMetricAllowed(metric)) [types addObject:metric];
+    }
+    [self readSwitches:types scope:[self trendScope] values:[NSMutableDictionary dictionary]
+        active:^BOOL { return YES; } finish:^(NSDictionary *values) {
+            if (values) result(values);
+            else result([self error:@"NOT_CONNECTED" message:@"戒指连接已改变"]);
+        }];
+}
+
+// Failure, a missing callback or a disabled switch must not suppress the next command.
+// Only the matching read completion may confirm history support. Manual flags stay independent.
+- (void)readSwitches:(NSArray<NSString *> *)types scope:(NSMutableDictionary *)scope
+              values:(NSMutableDictionary *)values active:(BOOL (^)(void))active
+              finish:(void (^)(NSDictionary *))finish {
+    if (!active()) return;
+    if (![self isResolved] || scope != [self trendScope]) { finish(nil); return; }
+    if (!types.count) { finish(values); return; }
+    NSString *type = types.firstObject;
+    BOOL trend = [type isEqual:@"hrv"] || [type isEqual:@"stress"];
+    __block BOOL answered = NO;
     __weak typeof(self) weakSelf = self;
-    [QCSDKCmdCreator getSchedualHeartRateInfoWithSuccess:^(BOOL enabled, __unused NSInteger interval, __unused NSInteger minimum, __unused NSInteger low, __unused NSInteger high) {
-        values[@"heartRate"] = @(enabled);
-        [QCSDKCmdCreator getSchedualBOInfoSuccess:^(BOOL oxygen) {
-            if ([weakSelf feature:QCBandFeatureBloodOxygen]) { values[@"bloodOxygen"] = @(oxygen); }
-            [QCSDKCmdCreator getSchedualStressStatusWithFinshed:^(BOOL stress, NSError *stressError) {
-                if (!stressError && [weakSelf feature:QCBandFeatureStress]) { values[@"stress"] = @(stress); }
-                [QCSDKCmdCreator getSchedualHRVWithFinshed:^(BOOL hrv, NSError *hrvError) {
-                    if (!hrvError && [weakSelf feature:QCBandFeatureHRV]) { values[@"hrv"] = @(hrv); }
-                    result(values);
-                }];
-            }];
-        } fail:^{ result(values); }];
-    } fail:^{ result(values); }];
+    void (^reply)(NSNumber *) = ^(NSNumber *enabled) {
+        QRingOnMain(^{
+            if (answered || !active()) return;
+            answered = YES;
+            if (![weakSelf isResolved] || scope != [weakSelf trendScope]) { finish(nil); return; }
+            if (!trend || SRActivitySleepMetricAllowed(type)) {
+                if (enabled) values[type] = enabled;
+                if (trend && ![weakSelf hasTrend:type]) {
+                    scope[type] = @(enabled != nil);
+                    if (enabled) {
+                        NSMutableDictionary *updated = [[weakSelf capabilities] mutableCopy];
+                        updated[@"deviceId"] = weakSelf.connectedID;
+                        [weakSelf emit:@"capabilitiesUpdated" payload:updated];
+                    }
+                }
+            }
+            [weakSelf readSwitches:[types subarrayWithRange:NSMakeRange(1, types.count - 1)]
+                scope:scope values:values active:active finish:finish];
+        });
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ reply(nil); });
+    if (trend && !SRActivitySleepMetricAllowed(type)) { reply(nil); return; }
+    if ([type isEqual:@"heartRate"]) {
+        [QCSDKCmdCreator getSchedualHeartRateInfoWithSuccess:^(BOOL enabled, __unused NSInteger interval, __unused NSInteger minimum, __unused NSInteger low, __unused NSInteger high) {
+            reply(@(enabled));
+        } fail:^{ reply(nil); }];
+    } else if ([type isEqual:@"bloodOxygen"]) {
+        [QCSDKCmdCreator getSchedualBOInfoSuccess:^(BOOL enabled) { reply(@(enabled)); } fail:^{ reply(nil); }];
+    } else if ([type isEqual:@"stress"]) {
+        [QCSDKCmdCreator getSchedualStressStatusWithFinshed:^(BOOL enabled, NSError *error) {
+            reply(error ? nil : @(enabled));
+        }];
+    } else if ([type isEqual:@"hrv"]) {
+        [QCSDKCmdCreator getSchedualHRVWithFinshed:^(BOOL enabled, NSError *error) {
+            reply(error ? nil : @(enabled));
+        }];
+    } else { reply(nil); }
 }
 
 // The SDK documents minutes and a device-reported minimum. Never guess an
@@ -1588,9 +1762,9 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
         [self monitoringInterval:nil type:type enabled:@(enabled) result:result];
     } else if ([type isEqualToString:@"bloodOxygen"] && [self feature:QCBandFeatureBloodOxygen]) {
         [QCSDKCmdCreator setSchedualBOInfoOn:enabled success:^(__unused BOOL state) { result(nil); } fail:^{ result([self error:@"QRING_SETTING_FAILED" message:@"自动血氧设置失败"]); }];
-    } else if ([type isEqualToString:@"stress"] && [self feature:QCBandFeatureStress]) {
+    } else if ([type isEqualToString:@"stress"] && [self hasTrend:@"stress"]) {
         [QCSDKCmdCreator setSchedualStressStatus:enabled finshed:^(NSError *error) { result(error ? [self error:@"QRING_SETTING_FAILED" message:@"自动压力设置失败"] : nil); }];
-    } else if ([type isEqualToString:@"hrv"] && [self feature:QCBandFeatureHRV]) {
+    } else if ([type isEqualToString:@"hrv"] && [self hasTrend:@"hrv"]) {
         [QCSDKCmdCreator setSchedualHRVStatus:enabled finshed:^(NSError *error) { result(error ? [self error:@"QRING_SETTING_FAILED" message:@"自动 HRV 设置失败"] : nil); }];
     } else {
         result([self error:@"QRING_FEATURE_UNVERIFIED" message:@"此自动检测项目未获戒指确认"]);
@@ -2346,8 +2520,12 @@ static void QRingMeasurementQA(NSString *metric, NSString *phase, id value, BOOL
 
 - (void)didConnectTransport:(CBPeripheral *)peripheral {
     RingControlTrace(@"connection-transport", @{@"generation": @(self.connectionGeneration), @"radioState": @(peripheral.state)});
-    if (self.recoveryConnecting &&
+    if (self.recoveryConnecting && !self.cancellingConnection && !self.pendingDisconnect &&
+        self.central.connectedPeripheral == peripheral && peripheral.state == CBPeripheralStateConnected &&
         [peripheral.identifier.UUIDString isEqualToString:self.connectedID]) {
+        // End the proximity prompt on radio arrival. Only a completed SDK
+        // handshake in resolveCapabilities can publish a reconnected event.
+        [self emit:@"recoveryState" payload:@{@"status": @"connecting", @"deviceId": self.connectedID}];
         [self scheduleConnectDeadline];
     }
 }

@@ -112,14 +112,23 @@ final class QRingRecordMapper {
 
     static List<Map<String, Object>> hrvRecords(
             String deviceId, String model, String firmware, int dayIndex, HRVRsp value) {
+        return hrvRecords(deviceId, model, firmware, dayIndex, dayStart(dayIndex), value);
+    }
+
+    static List<Map<String, Object>> hrvRecords(
+            String deviceId, String model, String firmware, int dayIndex, long start, HRVRsp value) {
         // 当前随包 SDK 已把 HRV 展开为一天 288 个、每格 5 分钟的数组。
         // getRange() 是展开前的监测间隔；再次用它乘下标，会把同日记录排到未来数天。
         // 只修正 HRV 的数组时间步长，其他指标仍使用各自 SDK 返回的间隔。
         final int normalizedSlotMinutes = 5;
         // SDK 展开下标不包含 startInterval；原始起始分钟偏移仍只在这里加一次。
-        long base = dayStart(dayIndex) + (value == null ? 0 : Math.max(0, value.getStartInterval())) * 60_000L;
-        List<Map<String, Object>> records = integerSeries(deviceId, model, firmware, "hrv", "ms", base, normalizedSlotMinutes,
-                value == null ? null : value.getArray(), 1, 1000);
+        List<Integer> samples = value == null ? null : value.getArray();
+        if (samples == null || samples.isEmpty()) return new ArrayList<>();
+        int firstMinute = value.getStartInterval();
+        if (firstMinute < 0 || firstMinute >= 1440 || (value.getOffset() != dayIndex &&
+                samples.stream().anyMatch(n -> n != null && n > 0))) return null;
+        List<Map<String, Object>> records = trendSeries(deviceId, model, firmware, "hrv", "ms",
+                start, firstMinute, normalizedSlotMinutes, samples, 1000);
         // 新时间映射单独标记版本；历史原行不修改、不删除。
         for (Map<String, Object> record : records) record.put("rawVersion", 2);
         return records;
@@ -127,10 +136,28 @@ final class QRingRecordMapper {
 
     static List<Map<String, Object>> stressRecords(
             String deviceId, String model, String firmware, int dayIndex, PressureRsp value) {
-        int interval = value == null ? 5 : Math.max(1, value.getRange());
-        long base = dayStart(dayIndex) + (value == null ? 0 : Math.max(0, value.getOffset())) * 60_000L;
-        return integerSeries(deviceId, model, firmware, "stress", "", base, interval,
-                value == null ? null : value.getArray(), 1, 100);
+        return stressRecords(deviceId, model, firmware, dayIndex, dayStart(dayIndex), value);
+    }
+
+    static List<Map<String, Object>> stressRecords(
+            String deviceId, String model, String firmware, int dayIndex, long start, PressureRsp value) {
+        List<Integer> samples = value == null ? null : value.getArray();
+        if (samples == null || samples.isEmpty()) return new ArrayList<>();
+        // PressureRsp.offset selects the day. Unlike HRVRsp.startInterval it is not minutes.
+        if (value.getOffset() != dayIndex || value.getRange() <= 0) return null;
+        return trendSeries(deviceId, model, firmware, "stress", "", start, 0,
+                value.getRange(), samples, 100);
+    }
+
+    private static List<Map<String, Object>> trendSeries(
+            String deviceId, String model, String firmware, String metric, String unit, long start,
+            int firstMinute, int interval, List<Integer> samples, int maximum) {
+        // Freeze the requested date across a midnight callback. Do not spill padded slots into tomorrow.
+        long end = Instant.ofEpochMilli(start).atZone(ZoneId.systemDefault()).plusDays(1).toInstant().toEpochMilli();
+        long base = start + firstMinute * 60_000L;
+        int slots = base >= end ? 0 : (int) (1 + (end - base - 1) / (interval * 60_000L));
+        return integerSeries(deviceId, model, firmware, metric, unit, base, interval,
+                samples.subList(0, Math.min(slots, samples.size())), 1, maximum);
     }
 
     /** 0x69 manualTemperature returns deci-Celsius; history floats are already Celsius. */

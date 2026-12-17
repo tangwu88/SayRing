@@ -501,6 +501,50 @@ void main() {
     },
   );
 
+  testWidgets('profile orders opens the enabled catalog and respects closure', (
+    tester,
+  ) async {
+    final h = _Harness(purchaseCeiling: true)..mall = true;
+    addTearDown(h.dispose);
+    await h.controller.refreshModuleVisibility();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildSaydianTheme(),
+        home: Scaffold(body: SettingsPage(controller: h.controller)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const Key('profile-orders-card'));
+    await tester.scrollUntilVisible(card, 200);
+    final shop = find.descendant(of: card, matching: find.text('商城'));
+    final bag = find.descendant(
+      of: card,
+      matching: find.byIcon(Icons.shopping_bag_outlined),
+    );
+    expect(shop, findsOneWidget);
+    expect(tester.getCenter(shop).dx, greaterThan(tester.getCenter(bag).dx));
+    expect(
+      tester.getCenter(bag).dx,
+      greaterThan(tester.getCenter(find.text('全部')).dx),
+    );
+    expect(h.catalogCalls, 0);
+    await tester.tap(shop);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('global-shop-page')), findsOneWidget);
+    expect(find.text('Synthetic catalog ring'), findsOneWidget);
+    expect(h.catalogCalls, 1);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(shop, findsOneWidget);
+    h.mall = false;
+    await h.controller.refreshModuleVisibility();
+    await tester.pumpAndSettle();
+    expect(card, findsNothing);
+    expect(shop, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    h.dispose();
+  });
+
   testWidgets('homepage keeps the two original entries independent', (
     tester,
   ) async {

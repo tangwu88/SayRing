@@ -182,6 +182,26 @@ abstract final class GlobalEnvironment {
     }
   }
 
+  /// Only the storefront's unmodified UUID files have public renditions.
+  /// Keep signed links, static assets and all other resource paths intact.
+  static String? shopImageVariant(String source, int width) {
+    if (!const {160, 480, 960, 1440}.contains(width)) return null;
+    final uri = Uri.tryParse(source);
+    if (uri == null || uri.hasQuery || !allowsFirstPartyResource(uri)) {
+      return null;
+    }
+    final path = uri.path.startsWith('$apiPrefix/')
+        ? '$canonicalApiPrefix${uri.path.substring(apiPrefix.length)}'
+        : uri.path;
+    if (!_unifiedFilePath.hasMatch(path)) return null;
+    return uri
+        .replace(
+          path: '${deployedPath(path)}/image',
+          queryParameters: {'width': '$width'},
+        )
+        .toString();
+  }
+
   static bool safeResourcePath(Uri uri) {
     if (uri.userInfo.isNotEmpty || uri.hasFragment) return false;
     return _safePath(uri.path);

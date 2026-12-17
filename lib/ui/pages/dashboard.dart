@@ -384,18 +384,7 @@ class DashboardPage extends StatelessWidget {
                               SportOverviewPage(controller: controller),
                         ),
                       ),
-                      onMall: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          settings: const RouteSettings(name: 'shop-home'),
-                          builder: (_) => ShopHomePage(
-                            controller: controller,
-                            ordersPageBuilder: (_) => OrdersPage(
-                              controller: controller,
-                              initialStatus: null,
-                            ),
-                          ),
-                        ),
-                      ),
+                      onMall: () => _openShopHome(context, controller),
                     ),
                   ],
                 ),
