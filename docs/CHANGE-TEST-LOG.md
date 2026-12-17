@@ -1,5 +1,7 @@
 # 修改与测试记录索引
 
+- [2026-12-17 Say Ring 1.0.21（1384）双端与自有网页界面改版，本地构建及验收边界](SAY-RING-EXPERIENCE-20261217.md) · [逐页验收索引](SAY-RING-EXPERIENCE-COVERAGE-20261217.md)
+
 - [2026-12-15 Say Ring 1.0.20（1383）正式送审，等待审核，手动发布](SAY-RING-APPSTORE-1383-20261215.md)
 
 - [2026-12-15 iPhone 15 Pro Max 实测 R8，1382 修复压力历史，HRV 历史核对与手测问题](SAY-RING-QRING-R8-1381-20261215.md)

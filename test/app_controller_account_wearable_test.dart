@@ -152,10 +152,13 @@ void main() {
       expect(await c.syncDeviceData(), isTrue);
       expect(w.recentDays, [2]);
       expect(w.syncCount, 1);
+      final completedRead = c.lastDeviceReadAt;
+      expect(completedRead, isNotNull);
       w.nextRecent = WearableSyncResult([], {
         'steps': 'failed',
       }, historyDays: 2);
       expect(await c.syncDeviceData(), isFalse);
+      expect(c.lastDeviceReadAt, completedRead);
       expect(
         await fixture.store.readDeviceHistorySync(_Wearable.watch.id),
         'null',

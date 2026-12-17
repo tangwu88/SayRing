@@ -426,25 +426,8 @@ class _GlobalCarePageState extends State<GlobalCarePage>
               onRefresh: _load,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.lock_outline_rounded,
-                        size: 18,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          l.careSummaryHint,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -507,7 +490,27 @@ class _GlobalCarePageState extends State<GlobalCarePage>
                         ],
                       ),
                     ),
-                  for (final row in visible) _memberCard(row),
+                  for (final row in visible) ...[
+                    _memberCard(row),
+                    const SizedBox(height: 12),
+                  ],
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.lock_outline_rounded,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l.careSummaryHint,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                 ],
               ),
             ),
@@ -609,22 +612,27 @@ class _GlobalCarePageState extends State<GlobalCarePage>
             ],
             if (row.active) ...[
               const SizedBox(height: 12),
-              if (_linkInvitesAvailable)
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => RingCareThreadPage(
-                        controller: widget.controller,
-                        relationshipId: row.id,
-                        name: name,
+              if (_linkInvitesAvailable) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => RingCareThreadPage(
+                          controller: widget.controller,
+                          relationshipId: row.id,
+                          name: name,
+                        ),
                       ),
                     ),
-                  ),
-                  icon: const Icon(Icons.favorite_border),
-                  label: Text(
-                    ringText(context, '问候与近况', 'Greetings and check-ins'),
+                    icon: const Icon(Icons.favorite_border),
+                    label: Text(
+                      ringText(context, '问候与近况', 'Greetings and check-ins'),
+                    ),
                   ),
                 ),
+                const SizedBox(height: 8),
+              ],
               if (row.received)
                 OutlinedButton.icon(
                   onPressed: _working ? null : () => _permissions(row),

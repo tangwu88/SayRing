@@ -1094,7 +1094,10 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
         onPressed: chooseAddress
             ? _chooseAddress
             : (_canPlaceOrder ? _placeOrder : null),
-        child: Text(label, textAlign: TextAlign.center),
+        child: Semantics(
+          liveRegion: _submitting || _quoting,
+          child: Text(label, textAlign: TextAlign.center),
+        ),
       ),
     );
   }
@@ -1120,6 +1123,11 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
   }
 
   Widget _addressCard() => Card(
+    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(20),
+      side: const BorderSide(color: Color(0xFFABCCC7)),
+    ),
     child: InkWell(
       key: const Key('shop-address-picker'),
       borderRadius: BorderRadius.circular(16),
@@ -1128,7 +1136,10 @@ class _GlobalShopCheckoutPageState extends State<GlobalShopCheckoutPage> {
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            const Icon(Icons.location_on_outlined),
+            const Icon(
+              Icons.location_on_outlined,
+              color: SaydianColors.techBlue,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: _address == null

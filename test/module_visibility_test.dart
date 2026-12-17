@@ -1,3 +1,4 @@
+import 'support/home_actions.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -576,6 +577,7 @@ void main() {
       h.mall = mall;
       await h.controller.refreshModuleVisibility();
       await tester.pumpAndSettle();
+      if (library && !mall) await expandHomeActions(tester);
       expect(entry('健康百科'), library ? findsOneWidget : findsNothing);
       expect(entry('赛电商城'), mall ? findsOneWidget : findsNothing);
       expect(entry('远程关爱'), findsOneWidget);

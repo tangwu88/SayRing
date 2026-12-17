@@ -331,6 +331,86 @@ void main() {
     },
   );
 
+  testWidgets(
+    'iOS edits from all data and keeps layout after restart per member',
+    (tester) async {
+      final vault = MemorySessionVault();
+      Future<AppController> launch(String owner) async {
+        final c = _controller(
+          vault,
+          policy: WellnessReleasePolicy(
+            enabled: true,
+            readOnlyFeatures: ReadOnlyHealthFeatures()
+              ..replace({
+                HealthMetric.hrv,
+                HealthMetric.bloodOxygen,
+              }, const Duration(minutes: 5)),
+          ),
+        )..session = _session(owner);
+        addTearDown(c.dispose);
+        _setRingMetrics(c, {
+          HealthMetric.heartRate,
+          HealthMetric.hrv,
+          HealthMetric.bloodOxygen,
+        });
+        await c.loadHomeHealthCards();
+        return c;
+      }
+
+      final c = await launch('ios-user');
+      final original = c.homeHealthCardMetrics;
+      expect(
+        original,
+        containsAll([HealthMetric.hrv, HealthMetric.bloodOxygen]),
+      );
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildSaydianTheme().copyWith(platform: TargetPlatform.iOS),
+          home: Scaffold(body: DashboardPage(controller: c)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('全部数据'));
+      await tap(find.byKey(const Key('edit-home-health-cards')));
+      final list = tester.widget<ReorderableListView>(
+        find.byKey(const Key('home-health-cards-reorder')),
+      );
+      list.onReorderItem!(original.indexOf(HealthMetric.hrv), 0);
+      await tester.pumpAndSettle();
+      await tap(
+        find.byKey(
+          ValueKey('hide-home-card-${HealthMetric.bloodOxygen.wireName}'),
+        ),
+      );
+      await tap(find.byKey(const Key('save-home-health-cards')));
+      expect(c.homeHealthCardMetrics.first, HealthMetric.hrv);
+      expect(
+        c.homeHealthCardMetrics,
+        isNot(contains(HealthMetric.bloodOxygen)),
+      );
+      expect(c.shouldShowHealthMetric(HealthMetric.bloodOxygen), isTrue);
+      expect(
+        (await launch('ios-user')).homeHealthCardMetrics,
+        c.homeHealthCardMetrics,
+      );
+      expect((await launch('other-user')).homeHealthCardMetrics, original);
+      await tap(find.byKey(const Key('edit-home-health-cards')));
+      await tap(find.byKey(const Key('reset-home-health-cards')));
+      await tap(find.byKey(const Key('save-home-health-cards')));
+      expect((await launch('ios-user')).homeHealthCardMetrics, original);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test('defaults and corrupt schema preserve existing card order', () {
     expect(HomeHealthCardLayout().visible, HomeHealthCardLayout.defaultOrder);
     for (final raw in [
@@ -524,8 +604,8 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('save-home-health-cards')));
     await tester.pumpAndSettle();
-    expect(find.text('设置未保存，请返回后重试'), findsOneWidget);
-    expect(find.text('编辑卡片'), findsOneWidget);
+    expect(find.text('设置未保存，请重试'), findsOneWidget);
+    expect(find.text('编辑首页'), findsOneWidget);
     expect(controller.homeHealthCardLayout.hidden, isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -656,14 +736,14 @@ void main() {
         find.byKey(const Key('edit-home-health-cards')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('首页暂无卡片，点击编辑添加'), findsOneWidget);
+      expect(find.text('添加首页卡片'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('home-health-card-heart_rate')),
         findsNothing,
       );
       await tester.tap(find.byKey(const Key('edit-home-health-cards')));
       await tester.pumpAndSettle();
-      expect(find.text('编辑卡片'), findsOneWidget);
+      expect(find.text('编辑首页'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('show-home-card-heart_rate')),
         findsOneWidget,

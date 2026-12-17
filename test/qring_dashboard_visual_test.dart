@@ -182,6 +182,31 @@ Future<void> _mount(
 }
 
 void main() {
+  test(
+    'cards and the daily overview both ignore pre-correction QRing activity',
+    () async {
+      final store = MemoryHealthStore();
+      final controller = _Controller(store);
+      addTearDown(controller.dispose);
+      final good = _record('ok', HealthMetric.steps, 123, _today());
+      final obsolete = _record(
+        'v1',
+        HealthMetric.steps,
+        999,
+        _today().add(const Duration(seconds: 1)),
+      ).copyWith(rawVersion: 1);
+      await store.upsert([good, obsolete]);
+      controller.healthRecords = await store.recent();
+      expect(controller.latestByMetric[HealthMetric.steps]?.id, good.id);
+      final samples = await controller.loadHealthRecords(
+        metric: HealthMetric.steps,
+        start: _today(),
+        end: _today().add(const Duration(days: 1)),
+      );
+      expect(samples.map((r) => r.id), [good.id]);
+      expect(await store.recent(), hasLength(2));
+    },
+  );
   setUpAll(() async {
     await initializeDateFormatting('zh_Hans');
     await initializeDateFormatting('en');
@@ -209,7 +234,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
-  testWidgets('home shortcuts stack below health data at double text size', (
+  testWidgets('home shortcuts stack above health data at double text size', (
     tester,
   ) async {
     final controller = _Controller(MemoryHealthStore());
@@ -233,8 +258,8 @@ void main() {
       matching: find.text('Family care'),
     );
     expect(
-      tester.getTopLeft(find.text('Shortcuts')).dy,
-      greaterThan(tester.getBottomLeft(find.text('Health data')).dy),
+      tester.getBottomLeft(shortcuts).dy,
+      lessThan(tester.getTopLeft(find.text('Health data')).dy),
     );
     expect(tester.getTopLeft(familyCare).dx, tester.getTopLeft(workouts).dx);
     expect(

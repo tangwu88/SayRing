@@ -1528,6 +1528,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('收银台未打开，订单已保留'), findsOneWidget);
+    final amount = tester.widget<Text>(_key('cashier-order-amount')).data!;
+    expect(amount, contains('¥'));
+    expect(amount, isNot(contains(_order)));
     await tester.tap(find.text('返回订单'));
     await tester.pumpAndSettle();
     expect(_key('global-payment-web'), findsOneWidget);

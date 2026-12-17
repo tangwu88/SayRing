@@ -1,15 +1,23 @@
 import 'models.dart';
+import 'wellness_release_policy.dart';
 
 /// Display preferences only. Never changes records or device capabilities.
 class HomeHealthCardLayout {
   HomeHealthCardLayout({
-    Iterable<HealthMetric> order = defaultOrder,
+    Iterable<HealthMetric>? order,
     Iterable<HealthMetric> hidden = const [],
+    this.wellness = false,
   }) : order = List.unmodifiable({
-         ...order.where(defaultOrder.contains),
-         ...defaultOrder,
+         ...?order?.where(_catalogue(wellness).contains),
+         ..._catalogue(wellness),
        }),
-       hidden = Set.unmodifiable(hidden.where(defaultOrder.contains));
+       hidden = Set.unmodifiable(hidden.where(_catalogue(wellness).contains));
+
+  // The policy chooses a display catalogue, never permissions. Older Android
+  // preferences keep their exact schema and never acquire activity cards.
+  final bool wellness;
+  static List<HealthMetric> _catalogue(bool wellness) =>
+      wellness ? WellnessReleasePolicy.displayMetricOrder : defaultOrder;
 
   static const defaultOrder = [
     HealthMetric.bloodPressure,
@@ -33,6 +41,7 @@ class HomeHealthCardLayout {
 
   HomeHealthCardLayout setVisible(HealthMetric metric, bool show) =>
       HomeHealthCardLayout(
+        wellness: wellness,
         order: order,
         hidden: show ? (hidden.toSet()..remove(metric)) : {...hidden, metric},
       );
@@ -46,6 +55,7 @@ class HomeHealthCardLayout {
     }
     var index = 0;
     return HomeHealthCardLayout(
+      wellness: wellness,
       order: order.map(
         (metric) => selected.contains(metric) ? reordered[index++] : metric,
       ),
@@ -55,6 +65,7 @@ class HomeHealthCardLayout {
 
   Map<String, Object?> toJson() => {
     'schemaVersion': 1,
+    if (wellness) 'catalogue': 'wellness',
     'order': order.map((metric) => metric.wireName).toList(),
     'hidden': hidden.map((metric) => metric.wireName).toList(),
   };
@@ -63,18 +74,21 @@ class HomeHealthCardLayout {
     if (input is! Map || input['schemaVersion'] != 1) {
       return HomeHealthCardLayout();
     }
+    final wellness = input['catalogue'] == 'wellness';
+    final catalogue = _catalogue(wellness);
     Iterable<HealthMetric> parse(Object? values) => values is List
-        ? defaultOrder.where((metric) => values.contains(metric.wireName))
+        ? catalogue.where((metric) => values.contains(metric.wireName))
         : const [];
     final rawOrder = input['order'];
-    final byName = {for (final metric in defaultOrder) metric.wireName: metric};
+    final byName = {for (final metric in catalogue) metric.wireName: metric};
     return HomeHealthCardLayout(
+      wellness: wellness,
       order: rawOrder is List
           ? rawOrder
                 .whereType<String>()
                 .where(byName.containsKey)
                 .map((name) => byName[name]!)
-          : defaultOrder,
+          : catalogue,
       hidden: parse(input['hidden']),
     );
   }

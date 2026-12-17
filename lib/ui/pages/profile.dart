@@ -146,83 +146,123 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 12),
         ],
-        _ProfileHeaderCard(
-          name: name,
-          detail: controller.session == null
-              ? context.l10n.signInCloudHint
-              : context.l10n.memberId(memberId),
-          avatarUrl: avatarUrl,
-          onTap: () => _openPage(
-            context,
-            controller.isLocalMode
-                ? GlobalCodeLoginPage(controller: controller)
-                : ProfileEditPage(controller: controller),
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              _ProfileHeaderCard(
+                name: name,
+                detail: controller.session == null
+                    ? context.l10n.signInCloudHint
+                    : context.l10n.memberId(memberId),
+                avatarUrl: avatarUrl,
+                onTap: () => _openPage(
+                  context,
+                  controller.isLocalMode
+                      ? GlobalCodeLoginPage(controller: controller)
+                      : ProfileEditPage(controller: controller),
+                ),
+              ),
+              const Divider(indent: 16, endIndent: 16),
+              _ProfileSummaryLayout(
+                children: [
+                  _ProfileStat(
+                    key: const Key('profile-stat-device'),
+                    icon: Icons.circle_outlined,
+                    label: context.l10n.device,
+                    value: controller.connectedDevice == null
+                        ? context.l10n.notConnected
+                        : context.l10n.online,
+                    color: controller.connectedDevice == null
+                        ? SaydianColors.muted
+                        : SaydianColors.green,
+                    onTap: () => controller.selectTab(1),
+                  ),
+                  _ProfileStat(
+                    key: const Key('profile-stat-health-records'),
+                    icon: Icons.monitor_heart_outlined,
+                    label: context.l10n.healthRecords,
+                    value: context.l10n.recordCount(
+                      controller.healthRecords.length,
+                    ),
+                    color: SaydianColors.techViolet,
+                    onTap: () => _openPage(
+                      context,
+                      AllHealthDataPage(
+                        controller: controller,
+                        title: context.l10n.healthRecords,
+                      ),
+                    ),
+                  ),
+                  _ProfileStat(
+                    key: const Key('profile-stat-care-members'),
+                    icon: Icons.family_restroom_rounded,
+                    label: context.l10n.careMembers,
+                    value: context.l10n.memberCount(
+                      controller.careMembers.length,
+                    ),
+                    color: SaydianColors.techBlue,
+                    onTap: () => _openPage(
+                      context,
+                      controller.isGlobalEdition
+                          ? CarePage(controller: controller)
+                          : Scaffold(
+                              appBar: AppBar(
+                                title: Text(context.l10n.remoteCare),
+                              ),
+                              body: CarePage(controller: controller),
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
-        _ProfileSummaryLayout(
-          children: [
-            _ProfileStat(
-              key: const Key('profile-stat-device'),
-              icon: Icons.circle_outlined,
-              label: context.l10n.device,
-              value: controller.connectedDevice == null
-                  ? context.l10n.notConnected
-                  : context.l10n.online,
-              color: controller.connectedDevice == null
-                  ? SaydianColors.muted
-                  : SaydianColors.green,
-              onTap: () => controller.selectTab(1),
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: CardTheme(
+            data: Theme.of(context).cardTheme.copyWith(
+              shape: const RoundedRectangleBorder(),
+              margin: EdgeInsets.zero,
             ),
-            _ProfileStat(
-              key: const Key('profile-stat-health-records'),
-              icon: Icons.monitor_heart_outlined,
-              label: context.l10n.healthRecords,
-              value: context.l10n.recordCount(controller.healthRecords.length),
-              color: SaydianColors.techViolet,
-              onTap: () => _openPage(
-                context,
-                AllHealthDataPage(
-                  controller: controller,
-                  title: context.l10n.healthRecords,
-                ),
-              ),
-            ),
-            _ProfileStat(
-              key: const Key('profile-stat-care-members'),
-              icon: Icons.family_restroom_rounded,
-              label: context.l10n.careMembers,
-              value: context.l10n.memberCount(controller.careMembers.length),
-              color: SaydianColors.techBlue,
-              onTap: () => _openPage(
-                context,
-                controller.isGlobalEdition
-                    ? CarePage(controller: controller)
-                    : Scaffold(
-                        appBar: AppBar(title: Text(context.l10n.remoteCare)),
-                        body: CarePage(controller: controller),
+            child: Column(
+              children: [
+                HealthReminderShortcut(controller: controller),
+                const Divider(indent: 60),
+                CycleShortcut(controller: controller),
+                if (controller.ringSharingEnabled && controller.isAuthenticated)
+                  const Divider(indent: 60),
+                if (controller.ringSharingEnabled && controller.isAuthenticated)
+                  Card(
+                    child: ListTile(
+                      key: const Key('open-my-ring-shares'),
+                      leading: const Icon(Icons.ios_share_rounded),
+                      title: Text(
+                        ringText(context, '我的分享', 'My shares'),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        HealthReminderShortcut(controller: controller),
-        CycleShortcut(controller: controller),
-        if (controller.ringSharingEnabled && controller.isAuthenticated)
-          Card(
-            child: ListTile(
-              key: const Key('open-my-ring-shares'),
-              leading: const Icon(Icons.ios_share_rounded),
-              title: Text(ringText(context, '我的分享', 'My shares')),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => RingMySharesPage(controller: controller),
-                ),
-              ),
+                      subtitle: switch (controller.unreadRingReplies) {
+                        0 => null,
+                        1 => Text(uiCopy(context, '1 条新回应')),
+                        final count => Text(
+                          uiCopy(context, '{p0} 条新回应', parameters: [count]),
+                        ),
+                      },
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              RingMySharesPage(controller: controller),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
+        ),
         const SizedBox(height: 12),
         if (controller.commerceEnabled) ...[
           Card(
@@ -422,7 +462,7 @@ class _ProfileHeaderCard extends StatelessWidget {
         ),
       ],
     );
-    final avatar = _MemberAvatar(imageUrl: avatarUrl, size: 72);
+    final avatar = _MemberAvatar(imageUrl: avatarUrl, size: 56);
     const edit = SizedBox.square(
       dimension: 48,
       child: Icon(Icons.edit_outlined, color: SaydianColors.techBlue, size: 21),
@@ -438,12 +478,7 @@ class _ProfileHeaderCard extends StatelessWidget {
           onTap: onTap,
           child: Container(
             key: const Key('profile-header-card'),
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border.all(color: SaydianColors.line),
-              borderRadius: BorderRadius.circular(28),
-            ),
+            padding: const EdgeInsets.all(16),
             child: largeText
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -618,13 +653,8 @@ class _ProfileStat extends StatelessWidget {
     button: true,
     label: '$label，$value',
     hint: uiCopy(context, "点击查看{p0}", parameters: [label]),
-    child: Container(
-      constraints: const BoxConstraints(minHeight: 118),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: SaydianColors.line),
-        borderRadius: BorderRadius.circular(22),
-      ),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 64),
       child: Material(
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(22),
@@ -632,7 +662,7 @@ class _ProfileStat extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final horizontal = constraints.maxWidth > 200;
@@ -682,9 +712,7 @@ class _ProfileStat extends StatelessWidget {
                           ),
                         ],
                       )
-                    : Column(
-                        children: [graphic, const SizedBox(height: 10), labels],
-                      );
+                    : Column(children: [labels]);
               },
             ),
           ),

@@ -62,6 +62,16 @@ class _DeviceWatchFaceMarketPageState extends State<DeviceWatchFaceMarketPage> {
     _service = widget.service ?? DeviceWatchFaceMarketService();
     _observedDeviceId = widget.controller.connectedDevice?.id;
     widget.controller.addListener(_handleDeviceChanged);
+  }
+
+  bool _initialLoadStarted = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The disconnected state reads localized copy, which is unavailable in initState.
+    if (_initialLoadStarted) return;
+    _initialLoadStarted = true;
     unawaited(_load(reset: true));
   }
 

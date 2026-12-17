@@ -9,11 +9,11 @@ class _CardioPanel extends StatelessWidget {
     color: Colors.white,
     shape: RoundedRectangleBorder(
       side: const BorderSide(color: SaydianColors.line),
-      borderRadius: BorderRadius.circular(23),
+      borderRadius: BorderRadius.circular(20),
     ),
     clipBehavior: Clip.antiAlias,
     child: Padding(
-      padding: const EdgeInsets.all(17),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
@@ -956,7 +956,7 @@ class _CardioInsights extends StatelessWidget {
       children: [
         if (summary != null) ...[
           const SizedBox(height: 4),
-          Text(summary, style: text.bodyLarge),
+          Text(summary, style: text.bodyLarge?.copyWith(height: 1.55)),
         ],
         if (step != null) ...[
           const SizedBox(height: 12),

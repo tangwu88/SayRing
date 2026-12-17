@@ -96,12 +96,15 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
       : GlobalAccountIdentity.phone(_contact.text, country: 'CN');
 
   void _resetChallenge() {
+    _hidePassword = true;
     ++_generation;
     _challenge = null;
     _code.clear();
     _error = null;
     // Editing a contact never resets the server's resend cooldown.
   }
+
+  bool _hidePassword = true;
 
   bool get _passwordMode => _usePassword;
 
@@ -534,6 +537,7 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
             child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
               children: [
                 if (compactHeader)
@@ -580,6 +584,10 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                 if (!inlineHeading) channelChoices,
                 TextField(
                   key: const Key('code-login-contact'),
+                  textInputAction: TextInputAction.next,
+                  autocorrect: false,
+                  enableSuggestions: false,
+
                   controller: _contact,
                   enabled: !_busy,
                   keyboardType: _channel == AccountChannel.sms
@@ -611,18 +619,41 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                 if (_passwordMode)
                   TextField(
                     key: const Key('code-login-password'),
+                    textInputAction: TextInputAction.done,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    onSubmitted: _busy ? null : (_) => _submit(),
                     controller: _password,
                     enabled: !_busy,
-                    obscureText: true,
+                    obscureText: _hidePassword,
                     autofillHints: const [AutofillHints.password],
                     decoration: InputDecoration(
                       labelText: l.password,
+                      suffixIcon: IconButton(
+                        tooltip: _hidePassword
+                            ? l.showPassword
+                            : l.hidePassword,
+                        onPressed: _busy
+                            ? null
+                            : () => setState(
+                                () => _hidePassword = !_hidePassword,
+                              ),
+                        icon: Icon(
+                          _hidePassword
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                      ),
                       contentPadding: fieldPadding,
                     ),
                   )
                 else ...[
                   TextField(
                     key: const Key('code-login-code'),
+                    textInputAction: TextInputAction.done,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    onSubmitted: _busy ? null : (_) => _submit(),
                     controller: _code,
                     enabled: !_busy,
                     keyboardType: TextInputType.number,
@@ -964,6 +995,7 @@ class _GlobalWechatPhoneBindingPageState
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 480),
           child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.all(24),
             children: [
               const Icon(Icons.phone_android, size: 52),
@@ -975,6 +1007,10 @@ class _GlobalWechatPhoneBindingPageState
               const SizedBox(height: 24),
               TextField(
                 key: const Key('wechat-bind-phone'),
+                textInputAction: TextInputAction.next,
+                autocorrect: false,
+                enableSuggestions: false,
+
                 controller: _phone,
                 enabled: !_busy,
                 keyboardType: TextInputType.phone,
@@ -996,6 +1032,10 @@ class _GlobalWechatPhoneBindingPageState
               const SizedBox(height: 12),
               TextField(
                 key: const Key('wechat-bind-code'),
+                textInputAction: TextInputAction.done,
+                autocorrect: false,
+                enableSuggestions: false,
+                onSubmitted: _busy ? null : (_) => _bind(),
                 controller: _code,
                 enabled: !_busy,
                 keyboardType: TextInputType.number,

@@ -290,6 +290,11 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
             controller: widget.controller,
             owner: _owner!,
             checkout: checkout,
+            amountDue: globalShopMoney(
+              context,
+              _options.capabilities.withCurrency(_order!),
+              amountKey: 'payableCents',
+            ),
           );
           exit = await Navigator.of(
             context,

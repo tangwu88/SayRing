@@ -593,6 +593,7 @@ class _HealthTrendPageState extends State<HealthTrendPage> {
               onRefresh: _load,
               child: ListView(
                 key: Key('health-trend-${widget.metric.wireName}'),
+                physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
                 children: [
                   Card(
@@ -621,17 +622,15 @@ class _HealthTrendPageState extends State<HealthTrendPage> {
                                     WidgetStateProperty.resolveWith(
                                       (states) =>
                                           states.contains(WidgetState.selected)
-                                          ? _metricColor(
-                                              widget.metric,
-                                            ).withValues(alpha: 0.12)
-                                          : const Color(0xFFF5F6F8),
+                                          ? SaydianColors.techBlue
+                                          : SaydianColors.canvas,
                                     ),
                                 foregroundColor:
                                     WidgetStateProperty.resolveWith(
                                       (states) =>
                                           states.contains(WidgetState.selected)
-                                          ? _metricColor(widget.metric)
-                                          : SaydianColors.muted,
+                                          ? Colors.white
+                                          : SaydianColors.ink,
                                     ),
                                 side: const WidgetStatePropertyAll(
                                   BorderSide.none,
@@ -1308,7 +1307,9 @@ class _SummaryCard extends StatelessWidget {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  valueKey == 'value' ? metric.label : _fieldLabel(valueKey),
+                  valueKey == 'value'
+                      ? context.l10n.metricName(metric)
+                      : _fieldLabel(valueKey),
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 Text(
@@ -1322,6 +1323,7 @@ class _SummaryCard extends StatelessWidget {
               average,
               key: const Key('health-trend-average'),
               style: const TextStyle(
+                color: SaydianColors.techBlue,
                 fontSize: 34,
                 fontWeight: FontWeight.w800,
                 height: 1.2,
@@ -1345,7 +1347,9 @@ class _SummaryCard extends StatelessWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 22),
+            const SizedBox(height: 14),
+            const Divider(),
+            const SizedBox(height: 12),
             LayoutBuilder(
               builder: (context, constraints) {
                 final largeText =

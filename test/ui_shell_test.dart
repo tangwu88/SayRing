@@ -1,3 +1,4 @@
+import 'support/home_actions.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -1158,6 +1159,7 @@ void main() {
       }
 
       await show(DashboardPage(controller: controller));
+      if (enabled) await expandHomeActions(tester);
       expect(find.text('赛电商城'), enabled ? findsOneWidget : findsNothing);
       expect(find.text('远程关爱'), findsOneWidget);
       expect(find.text('运动'), findsOneWidget);
@@ -1228,13 +1230,13 @@ void main() {
     );
     expect(theme.navigationBarTheme.indicatorColor, SaydianColors.techBlueSoft);
     expect(saydianSoftGradient.colors, const [
-      Color(0xFFF2F6FF),
+      Color(0xFFEAF5F2),
       SaydianColors.canvas,
       SaydianColors.techCyanSoft,
     ]);
     expect(saydianPanelGradient.colors, const [
       Colors.white,
-      Color(0xFFF0F6FF),
+      Color(0xFFF1F8F7),
     ]);
   });
 
@@ -1299,6 +1301,8 @@ void main() {
       expect(find.byKey(const Key('mind-body-readiness-card')), findsNothing);
       final shortcuts = find.byKey(const Key('dashboard-functions'));
       expect(shortcuts, findsOneWidget);
+      expect(find.text('健康百科'), findsNothing);
+      await expandHomeActions(tester);
       expect(
         find.descendant(
           of: shortcuts,
@@ -1307,8 +1311,8 @@ void main() {
         findsOneWidget,
       );
       expect(
-        tester.getTopLeft(shortcuts).dy,
-        greaterThan(tester.getBottomLeft(find.text('健康数据')).dy),
+        tester.getBottomLeft(shortcuts).dy,
+        lessThan(tester.getTopLeft(find.text('健康数据')).dy),
       );
       final functionDecoration =
           tester
@@ -1453,14 +1457,22 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('my-page')), findsOneWidget);
       expect(find.text('我的订单'), findsOneWidget);
-      final profileHeaderDecoration =
-          tester
-                  .widget<Container>(
-                    find.byKey(const Key('profile-header-card')),
-                  )
-                  .decoration
-              as BoxDecoration;
-      expect(profileHeaderDecoration.color, Colors.white);
+      final profileGroup = find.ancestor(
+        of: find.byKey(const Key('profile-header-card')),
+        matching: find.byType(Card),
+      );
+      expect(profileGroup, findsOneWidget);
+      expect(
+        find.descendant(
+          of: profileGroup,
+          matching: find.byKey(const Key('profile-stat-device')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        Theme.of(tester.element(profileGroup)).cardTheme.color,
+        Colors.white,
+      );
       expect(find.byKey(const Key('profile-orders-card')), findsOneWidget);
       // 新周期入口让下面的快捷操作进入懒加载区，先按真实滚动流程定位。
       await tester.scrollUntilVisible(
@@ -2396,6 +2408,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await expandHomeActions(tester);
     expect(find.byKey(const Key('dashboard-ai-assistant')), findsOneWidget);
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('health-metric-heartRate')),

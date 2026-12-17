@@ -17,12 +17,14 @@ class GlobalShopWebCheckoutPage extends StatefulWidget {
     required this.controller,
     required this.owner,
     required this.checkout,
+    required this.amountDue,
     super.key,
   });
 
   final AppController controller;
   final Object owner;
   final ShopWebCheckout checkout;
+  final String amountDue;
 
   @override
   State<GlobalShopWebCheckoutPage> createState() =>
@@ -244,6 +246,13 @@ class _GlobalShopWebCheckoutPageState extends State<GlobalShopWebCheckoutPage>
     Navigator.of(context).pop(retry ? ShopWebCheckoutExit.retry : null);
   }
 
+  Widget _amount() => Text(
+    '${context.l10n.amountDue} · ${widget.amountDue}',
+    key: const Key('cashier-order-amount'),
+    textAlign: TextAlign.center,
+    style: Theme.of(context).textTheme.titleLarge,
+  );
+
   @override
   Widget build(BuildContext context) => Scaffold(
     key: const Key('global-shop-cashier'),
@@ -258,6 +267,10 @@ class _GlobalShopWebCheckoutPageState extends State<GlobalShopWebCheckoutPage>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    const Icon(Icons.receipt_long_outlined, size: 36),
+                    const SizedBox(height: 12),
+                    _amount(),
+                    const SizedBox(height: 12),
                     Text(
                       _failure == 'wallet'
                           ? uiCopy(context, "未能打开支付宝，请确认已安装。订单已保留。")
@@ -282,7 +295,30 @@ class _GlobalShopWebCheckoutPageState extends State<GlobalShopWebCheckoutPage>
               children: [
                 if (_web != null)
                   Positioned.fill(child: WebViewWidget(controller: _web!)),
-                if (_loading) const LinearProgressIndicator(),
+                if (_loading)
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      child: Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _amount(),
+                              const SizedBox(height: 16),
+                              const LinearProgressIndicator(),
+                              const SizedBox(height: 12),
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(uiCopy(context, "正在打开收银台…")),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
     ),

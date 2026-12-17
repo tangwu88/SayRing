@@ -46,20 +46,25 @@ class HealthPage extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          if (visibleMetrics.isNotEmpty) ...[
-            Semantics(
-              header: true,
-              child: Text(
-                context.l10n.healthData,
-                style: Theme.of(context).textTheme.titleMedium,
+          if (visibleMetrics.isNotEmpty)
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton.icon(
+                key: const Key('edit-home-health-cards'),
+                onPressed: controller.homeHealthCardsLoading
+                    ? null
+                    : () => openHomeCardEditor(context, controller),
+                icon: const Icon(Icons.tune_rounded, size: 20),
+                label: Text(uiCopy(context, '编辑首页')),
               ),
             ),
-            const SizedBox(height: 8),
-          ],
           if (visibleMetrics.isEmpty) ...[
             InlineNotice(
               message: controller.connectedDevice == null
                   ? uiCopy(context, "连接戒指后可查看支持的健康数据")
+                  : controller.deviceCapabilityState ==
+                        DeviceCapabilityState.loading
+                  ? uiCopy(context, '正在读取设备功能')
                   : uiCopy(context, "暂无可显示的健康数据"),
               icon: Icons.circle_outlined,
               color: SaydianColors.blue,

@@ -2039,6 +2039,39 @@ class AppController extends ChangeNotifier {
   String _sdkStatus = '等待连接';
   String get sdkStatus => _deviceStatusCopy(_sdkStatus);
   set sdkStatus(String value) => _sdkStatus = value;
+  ({String owner, String id, DateTime at})? _lastCompletedRead;
+
+  // This records device-to-phone completion only. It is not a server receipt.
+  DateTime? get lastDeviceReadAt {
+    final device = connectedDevice ?? rememberedDevice;
+    if (device == null) return null;
+    final read = _lastCompletedRead;
+    final time =
+        read != null &&
+            read.owner == ringExperienceOwner &&
+            read.id == device.id
+        ? read.at
+        : device.lastSyncAt;
+    return time != null && !time.isAfter(DateTime.now())
+        ? time.toLocal()
+        : null;
+  }
+
+  int get unreadRingReplies {
+    if (!isAuthenticated || !ringSharingEnabled) return 0;
+    final state = <String, bool>{};
+    for (final item in notifications) {
+      final id = (item['event_id'] ?? item['eventId'])?.toString() ?? '';
+      if (isRingShareNotice(id)) state[id] = item['is_read'] == false;
+    }
+    for (final event in notificationInboxEvents) {
+      if (isRingShareNotice(event.eventId)) {
+        state[event.eventId] = !event.isRead;
+      }
+    }
+    return state.values.where((unread) => unread).length;
+  }
+
   String _syncStatus = '尚未同步';
   String get syncStatus => _deviceStatusCopy(_syncStatus);
   set syncStatus(String value) => _syncStatus = value;
@@ -2258,7 +2291,14 @@ class AppController extends ChangeNotifier {
           !policy.isCurrentWatchMeasurementRecord(record)) {
         continue;
       }
-      if (record.metric == HealthMetric.sleep &&
+      // Use the same transport check as the activity and sleep summaries.
+      // Other metrics retain their own legacy record and visibility rules.
+      if (const {
+            HealthMetric.steps,
+            HealthMetric.distance,
+            HealthMetric.calories,
+            HealthMetric.sleep,
+          }.contains(record.metric) &&
           !hasSaneWearableTransportValues(record)) {
         continue;
       }
@@ -2326,19 +2366,24 @@ class AppController extends ChangeNotifier {
       isMetricAvailableInRelease(HealthMetric.steps) &&
       _canBrowseIntermittentRingHistory;
 
-  HomeHealthCardLayout homeHealthCardLayout = HomeHealthCardLayout();
+  HomeHealthCardLayout? _homeLayout;
+  HomeHealthCardLayout get homeHealthCardLayout {
+    final layout = _homeLayout;
+    if (layout != null && layout.wellness == isWellnessOnly) return layout;
+    return _homeLayout = HomeHealthCardLayout(wellness: isWellnessOnly);
+  }
+
+  set homeHealthCardLayout(HomeHealthCardLayout value) => _homeLayout = value;
+
   bool homeHealthCardsLoading = false;
   bool _homeHealthCardsSaving = false;
   int _homeHealthCardsRevision = 0;
   String get homeHealthCardOwner => _healthOwnerFor(session);
   String get ringExperienceOwner => '$homeHealthCardOwner:$_sessionGeneration';
 
-  List<HealthMetric> get homeHealthCardMetrics =>
-      (isWellnessOnly
-              ? WellnessReleasePolicy.displayMetricOrder
-              : homeHealthCardLayout.visible)
-          .where(shouldShowHealthMetric)
-          .toList(growable: false);
+  List<HealthMetric> get homeHealthCardMetrics => homeHealthCardLayout.visible
+      .where(shouldShowHealthMetric)
+      .toList(growable: false);
 
   Future<void> loadHomeHealthCards() async {
     final vault = _vault;
@@ -5066,6 +5111,13 @@ class AppController extends ChangeNotifier {
           if (!_isDeviceSyncCurrent(generation, deviceId, sessionGeneration)) {
             return false;
           }
+        }
+        if (_isDeviceSyncCurrent(generation, deviceId, sessionGeneration)) {
+          _lastCompletedRead = (
+            owner: ringExperienceOwner,
+            id: deviceId,
+            at: DateTime.now(),
+          );
         }
         succeeded = true;
       }
