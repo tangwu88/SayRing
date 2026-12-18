@@ -1,9 +1,11 @@
+import 'support/home_actions.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:saydian_app/domain/feature_models.dart';
 import 'package:saydian_app/domain/module_visibility.dart';
 import 'package:saydian_app/domain/models.dart';
 import 'package:saydian_app/services/api_client.dart';
@@ -158,6 +160,91 @@ class _Harness {
 }
 
 void main() {
+  for (final platform in ['ios', 'android']) {
+    testWidgets(
+      '$platform shop fills only the open fourth device cell and returns',
+      (tester) async {
+        final h = _Harness(platform: platform)..mall = true;
+        addTearDown(h.dispose);
+        const trio = {
+          DeviceFeature.findWatch,
+          DeviceFeature.camera,
+          DeviceFeature.alarms,
+        };
+        h.controller
+          ..connectedDevice = const DeviceInfo(
+            id: 'qring:sample',
+            name: 'SD_RING_R21',
+            batteryPercent: 76,
+          )
+          ..deviceCapabilityState = DeviceCapabilityState.ready
+          ..capabilities = const DeviceCapabilities(
+            metrics: {},
+            features: trio,
+            integratedFeatures: trio,
+          );
+        await h.controller.refreshModuleVisibility();
+        tester.view.physicalSize = const Size(390, 910);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildSaydianTheme(),
+            home: ListenableBuilder(
+              listenable: h.controller,
+              builder: (_, _) =>
+                  Scaffold(body: DevicePage(controller: h.controller)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final shop = find.byKey(const Key("device-mall-shortcut"));
+        final alarm = find.byKey(const Key("device-feature-alarms"));
+        expect(
+          find.descendant(of: shop, matching: find.text("赛电商城")),
+          findsOneWidget,
+        );
+        expect(tester.getTopLeft(shop).dy, tester.getTopLeft(alarm).dy);
+        expect(
+          tester.getTopLeft(shop).dx,
+          greaterThan(tester.getTopRight(alarm).dx),
+        );
+        expect(h.catalogCalls, 0);
+        await tester.tap(shop);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key("global-shop-page")), findsOneWidget);
+        expect(h.catalogCalls, 1);
+        expect(h.controller.commerceEnabled, false);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(shop, findsOneWidget);
+        h.mall = false;
+        await h.controller.refreshModuleVisibility();
+        await tester.pumpAndSettle();
+        expect(shop, findsNothing);
+        expect(alarm, findsOneWidget);
+        h.mall = true;
+        const full = {...trio, DeviceFeature.gestureControl};
+        h.controller.capabilities = const DeviceCapabilities(
+          metrics: {},
+          features: full,
+          integratedFeatures: full,
+        );
+        await h.controller.refreshModuleVisibility();
+        await tester.pumpAndSettle();
+        expect(h.controller.mallVisible, true);
+        expect(
+          find.byKey(const Key('device-feature-gesture_control')),
+          findsOneWidget,
+        );
+        expect(shop, findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        h.dispose();
+      },
+    );
+  }
   for (final platform in ['ios', 'android', 'harmonyos']) {
     test(
       '$platform consumes only its own platform envelope and independent module flags',
@@ -501,6 +588,50 @@ void main() {
     },
   );
 
+  testWidgets('profile orders opens the enabled catalog and respects closure', (
+    tester,
+  ) async {
+    final h = _Harness(purchaseCeiling: true)..mall = true;
+    addTearDown(h.dispose);
+    await h.controller.refreshModuleVisibility();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildSaydianTheme(),
+        home: Scaffold(body: SettingsPage(controller: h.controller)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const Key('profile-orders-card'));
+    await tester.scrollUntilVisible(card, 200);
+    final shop = find.descendant(of: card, matching: find.text('商城'));
+    final bag = find.descendant(
+      of: card,
+      matching: find.byIcon(Icons.shopping_bag_outlined),
+    );
+    expect(shop, findsOneWidget);
+    expect(tester.getCenter(shop).dx, greaterThan(tester.getCenter(bag).dx));
+    expect(
+      tester.getCenter(bag).dx,
+      greaterThan(tester.getCenter(find.text('全部')).dx),
+    );
+    expect(h.catalogCalls, 0);
+    await tester.tap(shop);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('global-shop-page')), findsOneWidget);
+    expect(find.text('Synthetic catalog ring'), findsOneWidget);
+    expect(h.catalogCalls, 1);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(shop, findsOneWidget);
+    h.mall = false;
+    await h.controller.refreshModuleVisibility();
+    await tester.pumpAndSettle();
+    expect(card, findsNothing);
+    expect(shop, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    h.dispose();
+  });
+
   testWidgets('homepage keeps the two original entries independent', (
     tester,
   ) async {
@@ -532,6 +663,10 @@ void main() {
       h.mall = mall;
       await h.controller.refreshModuleVisibility();
       await tester.pumpAndSettle();
+      expect(entry('赛电商城'), mall ? findsOneWidget : findsNothing);
+      if (library && entry('健康百科').evaluate().isEmpty) {
+        await expandHomeActions(tester);
+      }
       expect(entry('健康百科'), library ? findsOneWidget : findsNothing);
       expect(entry('赛电商城'), mall ? findsOneWidget : findsNothing);
       expect(entry('远程关爱'), findsOneWidget);

@@ -1,3 +1,4 @@
+import 'support/home_actions.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -310,6 +311,8 @@ void main() {
         home: Scaffold(body: DashboardPage(controller: controller)),
       ),
     );
+    expect(find.byKey(const Key('dashboard-ai-assistant')), findsNothing);
+    await expandHomeActions(tester);
     expect(find.byKey(const Key('dashboard-ai-assistant')), findsOneWidget);
     api.hidden = true;
     await controller.refreshAppDisplayConfig();

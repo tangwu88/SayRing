@@ -10,6 +10,7 @@ import '../services/app_controller.dart';
 import '../services/app_payment_bridge.dart';
 import '../services/global_environment.dart';
 import 'global_shop_web_checkout_page.dart';
+import 'app_theme.dart';
 import 'global_shop_widgets.dart';
 import '../domain/module_visibility.dart';
 import 'module_content_gate.dart';
@@ -18,10 +19,15 @@ class GlobalShopPaymentPage extends StatefulWidget {
   const GlobalShopPaymentPage({
     required this.controller,
     required this.orderId,
+    this.confirmedWapCents,
     super.key,
   });
   final AppController controller;
   final String orderId;
+
+  /// Only set by the explicit "place order & pay" action on a fresh quote.
+  /// Opening an existing order, refreshing or resuming never sets this.
+  final int? confirmedWapCents;
 
   @override
   State<GlobalShopPaymentPage> createState() => _GlobalShopPaymentPageState();
@@ -76,7 +82,19 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_checkOwner);
-    unawaited(_load());
+    final amount = widget.confirmedWapCents;
+    if (amount == null) {
+      unawaited(_load());
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_current) return;
+        if (ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(_payOnWeb(confirmedCents: amount));
+        } else {
+          unawaited(_load());
+        }
+      });
+    }
   }
 
   void _checkOwner() {
@@ -151,7 +169,7 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
       () => _message = result.isCancelled
           ? uiCopy(context, "已取消支付，订单仍可稍后付款")
           : result.isSuccess
-          ? uiCopy(context, "正在确认付款结果，请稍候")
+          ? null
           : uiCopy(context, "付款尚未完成，请查看订单后重试"),
     );
     if (result.isCancelled) _keys.remove(_selected);
@@ -213,29 +231,74 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
     if (_current && _pending) await _confirmOrder();
   }
 
-  Future<void> _payOnWeb() async {
-    if (!_current || _paying || _checking || !_webEnabled) return;
+  Future<void> _payOnWeb({int? confirmedCents, String? retryChannel}) async {
+    if (!_current ||
+        _paying ||
+        _checking ||
+        (confirmedCents == null && !_webEnabled)) {
+      return;
+    }
+    final expected = confirmedCents ?? commerceCents(_order?['payableCents']);
+    var opened = false;
     setState(() {
       _paying = true;
       _message = null;
       _launchedProvider = null;
     });
-    var returned = false;
+    ShopWebCheckoutExit? exit;
     try {
       await widget.controller.openGlobalShopWebPayment(
         widget.orderId,
+        review: (options, order) {
+          if (!_current || ModalRoute.of(context)?.isCurrent != true) {
+            return false;
+          }
+          _options = options;
+          _updateOrder(order);
+          if (!_pending) return false;
+          if (commerceCents(order['payableCents']) != expected ||
+              order['currency'] != 'CNY' ||
+              (order['currencyExponent'] ?? 2) != 2) {
+            _message = context.l10n.checkoutPriceChanged;
+            return false;
+          }
+          if (retryChannel != null &&
+              options.webChannel(order) != retryChannel) {
+            _message = uiCopy(context, "付款信息已更新，请刷新订单后重试");
+            return false;
+          }
+          if (confirmedCents != null &&
+              (!options.onlyWap ||
+                  options.webChannel(order) != 'alipay_wap' ||
+                  order['countryCode'] != 'CN' ||
+                  (order['paymentIntents'] != null &&
+                      (order['paymentIntents'] is! List ||
+                          (order['paymentIntents'] as List).isNotEmpty)))) {
+            // Another valid method or an existing payment needs a new,
+            // explicit choice. The normal payment page presents that choice.
+            if (!options.canCheckout) {
+              _message = context.l10n.paymentUnavailable;
+            }
+            return false;
+          }
+          return true;
+        },
         open: (checkout) async {
           if (!_current || ModalRoute.of(context)?.isCurrent != true) return;
+          opened = true;
           final page = GlobalShopWebCheckoutPage(
             controller: widget.controller,
             owner: _owner!,
             checkout: checkout,
+            amountDue: globalShopMoney(
+              context,
+              _options.capabilities.withCurrency(_order!),
+              amountKey: 'payableCents',
+            ),
           );
-          returned =
-              await Navigator.of(
-                context,
-              ).push<bool>(MaterialPageRoute(builder: (_) => page)) ==
-              true;
+          exit = await Navigator.of(
+            context,
+          ).push<ShopWebCheckoutExit>(MaterialPageRoute(builder: (_) => page));
         },
       );
     } on ApiException catch (error) {
@@ -253,9 +316,33 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
         setState(() => _message = uiCopy(context, "支付暂时无法使用，请稍后重试"));
       }
     } finally {
-      if (_current) setState(() => _paying = false);
+      if (_current) {
+        setState(() {
+          _paying = false;
+          _loading = false;
+        });
+      }
     }
-    if (_current && _pending) await _confirmOrder(attempts: returned ? 4 : 1);
+    if (!mounted || !_current) return;
+    if (exit == ShopWebCheckoutExit.retry &&
+        _webEnabled &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      // The previous launch lock has been released. Explicit retry goes
+      // through the full order/amount/channel check and the same payment key.
+      return _payOnWeb(retryChannel: _options.webChannel(_order));
+    }
+    if (_order == null) {
+      // Even if the cashier could not be prepared, the order exists.
+      final failure = _message;
+      await _load();
+      if (_current && _pending && failure != null) {
+        setState(() => _message = failure);
+      }
+    } else if (_pending && (opened || confirmedCents == null)) {
+      await _confirmOrder(
+        attempts: exit == ShopWebCheckoutExit.returned ? 4 : 1,
+      );
+    }
   }
 
   Future<void> _confirmOrder({bool onReturn = false, int attempts = 4}) async {
@@ -275,6 +362,9 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
         if (attempt + 1 < attempts) {
           await Future<void>.delayed(const Duration(seconds: 2));
         }
+      }
+      if (_current && _pending && attempts > 1 && _message == null) {
+        setState(() => _message = uiCopy(context, "订单状态暂未更新，请稍后刷新查看"));
       }
     } catch (_) {
       if (_current) {
@@ -301,6 +391,9 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
     }
     final order = _order ?? const <String, Object?>{};
     final cents = commerceCents(order['payableCents']);
+    final paid = order['status'] == 'PAID';
+    final orderNo = commerceText(order['orderNo']);
+    final theme = Theme.of(context).textTheme;
     return Scaffold(
       key: const Key('global-shop-payment-page'),
       appBar: AppBar(title: Text(uiCopy(context, "订单付款"))),
@@ -316,22 +409,80 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
           : ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                Text(
-                  commerceText(order['orderNo']),
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  globalShopMoney(
-                    context,
-                    _options.capabilities.withCurrency(order),
-                    amountKey: 'payableCents',
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      children: [
+                        Icon(
+                          paid
+                              ? Icons.check_circle_outline
+                              : _pending
+                              ? Icons.schedule_outlined
+                              : Icons.receipt_long_outlined,
+                          color: paid
+                              ? SaydianColors.success
+                              : SaydianColors.techBlue,
+                          size: 36,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          paid
+                              ? uiCopy(context, "已付款")
+                              : _pending
+                              ? context.l10n.amountDue
+                              : uiCopy(context, "订单状态已更新，请返回订单详情查看"),
+                          textAlign: TextAlign.center,
+                          style: theme.titleMedium,
+                        ),
+                        if (_pending || paid)
+                          Text(
+                            globalShopMoney(
+                              context,
+                              _options.capabilities.withCurrency(order),
+                              amountKey: 'payableCents',
+                            ),
+                            key: const Key('global-payment-amount'),
+                            style: theme.headlineMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        if (orderNo.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          const Divider(),
+                          const SizedBox(height: 6),
+                          Text(
+                            context.l10n.orderNumber,
+                            style: theme.bodySmall,
+                          ),
+                          Text(
+                            orderNo,
+                            style: theme.bodyMedium,
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                  key: const Key('global-payment-amount'),
-                  style: Theme.of(context).textTheme.headlineMedium,
                 ),
-                const SizedBox(height: 24),
                 if (_pending) ...[
+                  const SizedBox(height: 24),
+                  Text(context.l10n.paymentMethod, style: theme.titleMedium),
+                  const SizedBox(height: 8),
+                  if (_webEnabled && _selected == null)
+                    Card(
+                      child: ListTile(
+                        leading: const Icon(
+                          Icons.account_balance_wallet_outlined,
+                        ),
+                        title: Text(context.l10n.alipayLabel),
+                        trailing: const Icon(
+                          Icons.check_circle,
+                          color: SaydianColors.techBlue,
+                        ),
+                      ),
+                    ),
                   for (final provider in AppPaymentProvider.values.where(
                     _enabled,
                   ))
@@ -370,12 +521,7 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
                       padding: EdgeInsets.symmetric(vertical: 12),
                       child: Text(uiCopy(context, "当前暂无可用的支付方式，请稍后再试或联系客服")),
                     ),
-                ] else
-                  Text(
-                    order['status'] == 'PAID'
-                        ? uiCopy(context, "已付款")
-                        : uiCopy(context, "订单状态已更新，请返回订单详情查看"),
-                  ),
+                ],
                 if (_message != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
@@ -393,9 +539,8 @@ class _GlobalShopPaymentPageState extends State<GlobalShopPaymentPage>
               ],
             ),
       bottomNavigationBar: !_loading && !_failed && _pending
-          ? SafeArea(
-              minimum: const EdgeInsets.all(16),
-              child: FilledButton(
+          ? ShopActionBar(
+              action: FilledButton(
                 key: Key(
                   _selected == null && _webEnabled
                       ? 'global-payment-web'

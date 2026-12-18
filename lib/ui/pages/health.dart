@@ -46,20 +46,25 @@ class HealthPage extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          if (visibleMetrics.isNotEmpty) ...[
-            Semantics(
-              header: true,
-              child: Text(
-                context.l10n.healthData,
-                style: Theme.of(context).textTheme.titleMedium,
+          if (visibleMetrics.isNotEmpty)
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton.icon(
+                key: const Key('edit-home-health-cards'),
+                onPressed: controller.homeHealthCardsLoading
+                    ? null
+                    : () => openHomeCardEditor(context, controller),
+                icon: const Icon(Icons.tune_rounded, size: 20),
+                label: Text(uiCopy(context, '编辑首页')),
               ),
             ),
-            const SizedBox(height: 8),
-          ],
           if (visibleMetrics.isEmpty) ...[
             InlineNotice(
               message: controller.connectedDevice == null
                   ? uiCopy(context, "连接戒指后可查看支持的健康数据")
+                  : controller.deviceCapabilityState ==
+                        DeviceCapabilityState.loading
+                  ? uiCopy(context, '正在读取设备功能')
                   : uiCopy(context, "暂无可显示的健康数据"),
               icon: Icons.circle_outlined,
               color: SaydianColors.blue,
@@ -824,6 +829,20 @@ class _HealthRow extends StatelessWidget {
       HealthMetric.sleep => const Color(0xFF8C7CF0),
       _ => SaydianColors.green,
     };
+    final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final reading = [
+      Text(
+        recordedEcg
+            ? uiCopy(context, '已记录')
+            : _healthDisplayValue(record, controller),
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+      ),
+      if (unit.isNotEmpty)
+        Text(
+          unit,
+          style: const TextStyle(color: SaydianColors.muted, fontSize: 14),
+        ),
+    ];
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -855,10 +874,16 @@ class _HealthRow extends StatelessWidget {
                       context.l10n.metricName(metric),
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
+                    if (largeText)
+                      Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: reading,
+                      ),
                     const SizedBox(height: 4),
                     Text(
                       status,
-                      maxLines: 2,
+                      maxLines: largeText ? null : 2,
                       style: const TextStyle(
                         color: SaydianColors.muted,
                         fontSize: 14,
@@ -867,29 +892,13 @@ class _HealthRow extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    recordedEcg
-                        ? uiCopy(context, '已记录')
-                        : _healthDisplayValue(record, controller),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  if (unit.isNotEmpty)
-                    Text(
-                      unit,
-                      style: const TextStyle(
-                        color: SaydianColors.muted,
-                        fontSize: 14,
-                      ),
-                    ),
-                ],
-              ),
+              if (!largeText) ...[
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: reading,
+                ),
+              ],
               const SizedBox(width: 8),
               const Icon(Icons.chevron_right_rounded),
             ],

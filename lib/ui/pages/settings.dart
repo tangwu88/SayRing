@@ -1139,10 +1139,24 @@ class _PermissionManagementPageState extends State<PermissionManagementPage>
                                         : uiCopy(context, "正在读取状态"))
                                   : uiCopy(context, "未允许"),
                             ),
-                            trailing: TextButton(
-                              onPressed: () => _request(permission),
-                              child: Text(context.l10n.settings),
-                            ),
+                            onTap: () => _request(permission),
+                            trailing:
+                                MediaQuery.textScalerOf(context).scale(16) >
+                                        20 ||
+                                    MediaQuery.sizeOf(context).width < 350
+                                ? Icon(
+                                    Icons.chevron_right_rounded,
+                                    semanticLabel: context.l10n.settings,
+                                  )
+                                : Text(
+                                    context.l10n.settings,
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.primary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
                           );
                         },
                       ),

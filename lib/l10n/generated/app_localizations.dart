@@ -1328,6 +1328,114 @@ abstract class AppLocalizations {
   /// **'Price to be confirmed'**
   String get globalShopPricePending;
 
+  /// No description provided for @shopPlaceAndPay.
+  ///
+  /// In en, this message translates to:
+  /// **'Place & pay'**
+  String get shopPlaceAndPay;
+
+  /// No description provided for @shopUseAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Save & use'**
+  String get shopUseAddress;
+
+  /// No description provided for @shopPasteAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste address'**
+  String get shopPasteAddress;
+
+  /// No description provided for @shopPasteHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy a name, mobile number and full address together, or enter them below.'**
+  String get shopPasteHelp;
+
+  /// No description provided for @shopRegion.
+  ///
+  /// In en, this message translates to:
+  /// **'Province / city / district'**
+  String get shopRegion;
+
+  /// No description provided for @shopRegionManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Type manually'**
+  String get shopRegionManual;
+
+  /// No description provided for @shopRegionSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by city or district'**
+  String get shopRegionSearch;
+
+  /// No description provided for @shopStreetHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Street, building and unit'**
+  String get shopStreetHint;
+
+  /// No description provided for @shopIntlPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the number with country code'**
+  String get shopIntlPhone;
+
+  /// No description provided for @shopNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching products'**
+  String get shopNoMatches;
+
+  /// No description provided for @shopResetFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear filters'**
+  String get shopResetFilters;
+
+  /// No description provided for @shopSoldOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Out of stock'**
+  String get shopSoldOut;
+
+  /// No description provided for @shopDecrease.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrease quantity'**
+  String get shopDecrease;
+
+  /// No description provided for @shopIncrease.
+  ///
+  /// In en, this message translates to:
+  /// **'Increase quantity'**
+  String get shopIncrease;
+
+  /// No description provided for @shopContinuePayment.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue payment'**
+  String get shopContinuePayment;
+
+  /// No description provided for @shopInvalidPoints.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a non-negative amount with up to two decimal places.'**
+  String get shopInvalidPoints;
+
+  /// No description provided for @shopSubtotal.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtotal'**
+  String get shopSubtotal;
+
+  /// No description provided for @shopOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Coupons, points and note'**
+  String get shopOptions;
+
   /// No description provided for @globalShopLoadMore.
   ///
   /// In en, this message translates to:

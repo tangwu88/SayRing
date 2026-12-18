@@ -713,6 +713,62 @@ class AppLocalizationsEn extends AppLocalizations {
   String get globalShopPricePending => 'Price to be confirmed';
 
   @override
+  String get shopPlaceAndPay => 'Place & pay';
+
+  @override
+  String get shopUseAddress => 'Save & use';
+
+  @override
+  String get shopPasteAddress => 'Paste address';
+
+  @override
+  String get shopPasteHelp =>
+      'Copy a name, mobile number and full address together, or enter them below.';
+
+  @override
+  String get shopRegion => 'Province / city / district';
+
+  @override
+  String get shopRegionManual => 'Type manually';
+
+  @override
+  String get shopRegionSearch => 'Search by city or district';
+
+  @override
+  String get shopStreetHint => 'Street, building and unit';
+
+  @override
+  String get shopIntlPhone => 'Enter the number with country code';
+
+  @override
+  String get shopNoMatches => 'No matching products';
+
+  @override
+  String get shopResetFilters => 'Clear filters';
+
+  @override
+  String get shopSoldOut => 'Out of stock';
+
+  @override
+  String get shopDecrease => 'Decrease quantity';
+
+  @override
+  String get shopIncrease => 'Increase quantity';
+
+  @override
+  String get shopContinuePayment => 'Continue payment';
+
+  @override
+  String get shopInvalidPoints =>
+      'Enter a non-negative amount with up to two decimal places.';
+
+  @override
+  String get shopSubtotal => 'Subtotal';
+
+  @override
+  String get shopOptions => 'Coupons, points and note';
+
+  @override
   String get globalShopLoadMore => 'Load more';
 
   @override

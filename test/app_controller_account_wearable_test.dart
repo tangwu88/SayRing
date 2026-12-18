@@ -17,7 +17,11 @@ void main() {
   Future<
     ({AppController controller, _Wearable wearable, MemoryHealthStore store})
   >
-  setup({bool rri = false, bool recentHistory = false}) async {
+  setup({
+    bool rri = false,
+    bool recentHistory = false,
+    DeviceInfo? ring,
+  }) async {
     final wearable = _Wearable();
     wearable.supportsRecentHistorySync = recentHistory;
     if (recentHistory) {
@@ -46,11 +50,88 @@ void main() {
     await controller.connectDevice(
       rri
           ? const DeviceInfo(id: 'coolwear:WATCH', name: 'HR01')
-          : _Wearable.watch,
+          : ring ?? _Wearable.watch,
     );
     await _settle();
     return (controller: controller, wearable: wearable, store: store);
   }
+
+  test(
+    'QRing switch evidence during sync updates cards and persists only matching samples',
+    () async {
+      const ring = DeviceInfo(id: 'qring:AA', name: 'R21');
+      final fixture = await setup(ring: ring, recentHistory: true);
+      final c = fixture.controller;
+      final w = fixture.wearable;
+      expect(c.connectedDevice?.id, ring.id);
+      expect(c.shouldShowHealthMetric(HealthMetric.hrv), isFalse);
+      expect(c.shouldShowHealthMetric(HealthMetric.stress), isFalse);
+      final history = Completer<List<HealthRecord>>();
+      // Force a full read whose starting capability snapshot has neither metric.
+      await fixture.store.writeDeviceHistorySync(ring.id, 'null');
+      w.historyResult = history.future;
+      final syncing = c.syncDeviceData();
+      await _settle();
+      w.eventsController.add(
+        const WearableEvent(
+          type: 'capabilitiesUpdated',
+          payload: {
+            'deviceId': 'qring:AA',
+            'metrics': ['heart_rate', 'hrv', 'stress'],
+            'manualMetrics': ['heart_rate'],
+            'features': ['health_monitoring'],
+            'integratedFeatures': ['health_monitoring'],
+            'supportsHistorySync': true,
+          },
+        ),
+      );
+      await _settle();
+      const trends = [HealthMetric.hrv, HealthMetric.stress];
+      final now = DateTime.now().subtract(const Duration(minutes: 10));
+      history.complete(
+        WearableSyncResult(
+          [
+            for (final metric in trends)
+              HealthRecord(
+                id: 'test-${metric.wireName}',
+                metric: metric,
+                values: {'value': metric == HealthMetric.hrv ? 53 : 32},
+                unit: metric.defaultUnit,
+                measuredAt: now,
+                timezone: 'UTC',
+                deviceId: ring.id,
+                firmwareVersion: 'test',
+                quality: 'device_reported',
+                source: MeasurementSource.wearable,
+                origin: MeasurementOrigin.watchHistory,
+                rawVersion: 2,
+              ),
+          ],
+          {'hrv': 'complete', 'stress': 'complete'},
+          historyDays: 7,
+        ),
+      );
+      expect(await syncing, isTrue);
+      final stored = await fixture.store.recent();
+      for (final metric in trends) {
+        expect(stored.where((r) => r.metric == metric).single.measuredAt, now);
+        expect(c.homeHealthCardMetrics, contains(metric));
+        expect(c.canMeasureHealthMetric(metric), isFalse);
+        expect(c.latestByMetric[metric]?.deviceId, ring.id);
+        expect(
+          c.latestByMetric[metric]?.values['value'],
+          metric == HealthMetric.hrv ? 53 : 32,
+        );
+      }
+      w.nextRecent = WearableSyncResult([], {
+        'hrv': 'no_data',
+        'stress': 'no_data',
+      }, historyDays: 2);
+      expect(await c.syncDeviceData(), isTrue);
+      expect(w.recentDays, [2]);
+      expect((await fixture.store.recent()).length, stored.length);
+    },
+  );
 
   test(
     'confirmed durable full history enables recent refresh; failed refresh forces full retry',
@@ -71,10 +152,13 @@ void main() {
       expect(await c.syncDeviceData(), isTrue);
       expect(w.recentDays, [2]);
       expect(w.syncCount, 1);
+      final completedRead = c.lastDeviceReadAt;
+      expect(completedRead, isNotNull);
       w.nextRecent = WearableSyncResult([], {
         'steps': 'failed',
       }, historyDays: 2);
       expect(await c.syncDeviceData(), isFalse);
+      expect(c.lastDeviceReadAt, completedRead);
       expect(
         await fixture.store.readDeviceHistorySync(_Wearable.watch.id),
         'null',

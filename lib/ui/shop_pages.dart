@@ -452,8 +452,11 @@ class _ShopProductPageState extends State<ShopProductPage> {
                 const SizedBox(height: 18),
                 Row(
                   children: [
-                    Text(uiCopy(context, "库存 {p0}", parameters: [_stock])),
-                    const Spacer(),
+                    Expanded(
+                      child: Text(
+                        uiCopy(context, "库存 {p0}", parameters: [_stock]),
+                      ),
+                    ),
                     IconButton.outlined(
                       onPressed: _quantity <= 1
                           ? null
@@ -779,7 +782,10 @@ class _ShopProductPageState extends State<ShopProductPage> {
                         children: [
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [home, support],
+                            children: [
+                              Expanded(child: home),
+                              Expanded(child: support),
+                            ],
                           ),
                           const SizedBox(height: 8),
                           purchaseButtons,
@@ -861,7 +867,7 @@ class _ShopPromise extends StatelessWidget {
       children: [
         Icon(icon, size: 16, color: SaydianColors.brandRed),
         const SizedBox(width: 4),
-        Text(label, style: const TextStyle(fontSize: 13)),
+        Flexible(child: Text(label, style: const TextStyle(fontSize: 13))),
       ],
     ),
   );

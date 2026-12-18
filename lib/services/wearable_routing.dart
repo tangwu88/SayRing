@@ -301,6 +301,11 @@ class RoutedWearableBridge
     _ => false,
   };
   int _connectionGeneration = 0;
+
+  // A rejected, out-of-date details read also returns null. Consumers that
+  // can retire a live session must distinguish that from a current null.
+  int get connectionGeneration => _connectionGeneration;
+
   int? _activeConnectionGeneration;
   final Map<WearableTransport, int> _sourceConnectionGenerations = {};
   final Map<WearableTransport, Future<void>> _pendingRecoveryWork = {};
@@ -1349,10 +1354,26 @@ class RoutedWearableBridge
         generation == _connectionGeneration &&
         transport == _activeTransport &&
         identifier == _activeNativeIdentifier;
-    final DeviceInfo? details;
+    DeviceInfo? details;
     try {
       details = await (bridge as WearableDeviceDetailsBridge)
           .getConnectedDeviceDetails();
+      // A missing optional read alone is not proof of a lost iOS QRing.
+      // Confirm once against the live handshaken peripheral. This snapshot
+      // sends no BLE command and cannot come from stored binding data.
+      if (!current()) return null;
+      if (transport == WearableTransport.qring &&
+          identifier != null &&
+          identifier.isNotEmpty &&
+          bridge is WearableConnectionSnapshotBridge &&
+          details?.id != identifier) {
+        details = await (bridge as WearableConnectionSnapshotBridge)
+            .getConnectedDeviceSnapshot();
+        if (!current()) return null;
+        if (details != null && !_acceptsCandidate(details.name, transport)) {
+          return null;
+        }
+      }
     } catch (_) {
       // 旧查询的失败只属于旧会话，不能交给新戒指的页面当成当前断开。
       if (!current()) return null;

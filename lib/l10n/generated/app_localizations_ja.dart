@@ -663,6 +663,60 @@ class AppLocalizationsJa extends AppLocalizations {
   String get globalShopPricePending => '価格は確認待ちです';
 
   @override
+  String get shopPlaceAndPay => '注文して支払う';
+
+  @override
+  String get shopUseAddress => '保存して使用';
+
+  @override
+  String get shopPasteAddress => '貼り付けて入力';
+
+  @override
+  String get shopPasteHelp => '氏名、携帯番号、住所をまとめてコピーするか、下に入力してください。';
+
+  @override
+  String get shopRegion => '省・市・区県';
+
+  @override
+  String get shopRegionManual => '手入力';
+
+  @override
+  String get shopRegionSearch => '市または区県を検索';
+
+  @override
+  String get shopStreetHint => '町名、番地、建物名、部屋番号';
+
+  @override
+  String get shopIntlPhone => '国番号を含む電話番号を入力してください';
+
+  @override
+  String get shopNoMatches => '該当する商品がありません';
+
+  @override
+  String get shopResetFilters => '絞り込みを解除';
+
+  @override
+  String get shopSoldOut => '在庫切れ';
+
+  @override
+  String get shopDecrease => '数量を減らす';
+
+  @override
+  String get shopIncrease => '数量を増やす';
+
+  @override
+  String get shopContinuePayment => '支払いを続ける';
+
+  @override
+  String get shopInvalidPoints => '0 以上の金額を小数点以下 2 桁までで入力してください。';
+
+  @override
+  String get shopSubtotal => '商品小計';
+
+  @override
+  String get shopOptions => 'クーポン・ポイント・メモ';
+
+  @override
   String get globalShopLoadMore => 'さらに読み込む';
 
   @override

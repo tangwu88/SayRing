@@ -12,6 +12,9 @@ import 'package:saydian_app/ui/shop_pages.dart';
 
 class _Controller extends Fake implements AppController {
   bool reviewsAvailable = true;
+  bool marketDown = false;
+  Completer<Map<String, Object?>>? delayedHome;
+  Map<String, Object?>? product;
   @override
   bool get publicShopReviewsAvailable => reviewsAvailable;
   @override
@@ -48,26 +51,34 @@ class _Controller extends Fake implements AppController {
   @override
   bool get isAuthenticated => true;
   @override
-  Future<Map<String, Object?>> loadGlobalCommerceCapabilities() async => {
-    'checkout': {
-      'enabled': true,
-      'countryCodes': ['CN'],
-      'currency': 'CNY',
-      'currencyExponent': 2,
-    },
-    'payments': <Object?>[],
-    'maintenance': {'readOnly': false},
-  };
+  Future<Map<String, Object?>> loadGlobalCommerceCapabilities() async {
+    if (marketDown) throw StateError('market offline');
+    return {
+      'checkout': {
+        'enabled': true,
+        'countryCodes': ['CN'],
+        'currency': 'CNY',
+        'currencyExponent': 2,
+      },
+      'payments': <Object?>[],
+      'maintenance': {'readOnly': false},
+    };
+  }
+
   @override
-  Future<Map<String, Object?>> loadShopHome() async => {
-    'banners': [],
-    'categories': [
-      {'id': 'category-id', 'name': 'Watches'},
-    ],
-    'featured': [
-      {'id': 'uuid-featured', 'name': 'Featured watch'},
-    ],
-  };
+  Future<Map<String, Object?>> loadShopHome() async {
+    if (delayedHome != null) return delayedHome!.future;
+    return {
+      'banners': [],
+      'categories': [
+        {'id': 'category-id', 'name': 'Watches'},
+      ],
+      'featured': [
+        {'id': 'uuid-featured', 'name': 'Featured watch'},
+      ],
+    };
+  }
+
   @override
   Future<Map<String, Object?>> loadGlobalShopProducts({
     String? keyword,
@@ -87,30 +98,31 @@ class _Controller extends Fake implements AppController {
   @override
   Future<Map<String, Object?>> loadGlobalShopProduct(String id) async {
     productRequests.add(id);
-    return {
-      'id': id,
-      'displayName': 'Watch details',
-      'tags': ['Health', 'W9'],
-      'skus': [
+    return product ??
         {
-          'id': 'uuid-sku',
-          'specification': 'Black',
-          'salePriceCents': 1200,
-          'marketPriceCents': 1599,
-          'stock': 5,
-        },
-      ],
-      'detailHtml':
-          '<p>Real product description</p><script>do not display</script>',
-      'reviews': [
-        {
-          'id': 'review-id',
-          'rating': 5,
-          'content': 'Comfortable all day.',
-          'user': {'nickname': 'Alex'},
-        },
-      ],
-    };
+          'id': id,
+          'displayName': 'Watch details',
+          'tags': ['Health', 'W9'],
+          'skus': [
+            {
+              'id': 'uuid-sku',
+              'specification': 'Black',
+              'salePriceCents': 1200,
+              'marketPriceCents': 1599,
+              'stock': 5,
+            },
+          ],
+          'detailHtml':
+              '<p>Real product description</p><script>do not display</script>',
+          'reviews': [
+            {
+              'id': 'review-id',
+              'rating': 5,
+              'content': 'Comfortable all day.',
+              'user': {'nickname': 'Alex'},
+            },
+          ],
+        };
   }
 
   @override
@@ -158,6 +170,67 @@ Future<void> _pump(WidgetTester tester, Widget page, {double scale = 1}) async {
 }
 
 void main() {
+  for (final change in ['same', 'sold out', 'price', 'image', 'disabled']) {
+    testWidgets(
+      'SKU preview is retained only for a matching live offer ($change)',
+      (tester) async {
+        const image =
+            'https://app.saydian.cn/api/saydian-app/v2/files/12345678-1234-1234-1234-123456789abc';
+        const brown = {
+          'id': 'brown',
+          'specification': 'Brown',
+          'stock': 4,
+          'salePriceCents': 1200,
+          'image': image,
+        };
+        final controller = _Controller();
+        controller.products = (_, _) async => {
+          'items': [
+            {
+              'id': 'watch',
+              'name': 'Catalog watch',
+              'priceCents': 1200,
+              'defaultSku': brown,
+            },
+          ],
+          'total': 1,
+        };
+        controller.product = {
+          'id': 'watch',
+          'name': 'Watch details',
+          'skus': [
+            {
+              'id': 'black',
+              'specification': 'Black',
+              'stock': 5,
+              'salePriceCents': 1200,
+            },
+            {
+              ...brown,
+              if (change == 'sold out') 'stock': 0,
+              if (change == 'price') 'salePriceCents': 1400,
+              if (change == 'image') 'image': '$image-different',
+              if (change == 'disabled') 'enabled': false,
+            },
+          ],
+        };
+        await _pump(tester, ShopHomePage(controller: controller));
+        await tester.tap(find.text('Catalog watch'));
+        await tester.pumpAndSettle();
+        final selected = tester
+            .widgetList<ChoiceChip>(find.byType(ChoiceChip))
+            .where((c) => c.selected)
+            .single;
+        expect(
+          (selected.label as Text).data,
+          change == 'same' ? 'Brown' : 'Black',
+        );
+        expect(controller.productRequests, ['watch']);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('Play hides public reviews while retaining product purchase', (
     tester,
   ) async {
@@ -299,6 +372,153 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Catalog watch'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a search before home arrives keeps categories and price context',
+    (tester) async {
+      final home = Completer<Map<String, Object?>>();
+      final controller = _Controller()..delayedHome = home;
+      controller.products = (q, _) async => {
+        'items': q == 'missing'
+            ? []
+            : [
+                {
+                  'id': 'r7',
+                  'name': 'R7',
+                  'priceCents': 980,
+                  'stock': 10,
+                  'defaultSku': {
+                    'specification': 'Sizing kit',
+                    'salePriceCents': 980,
+                  },
+                },
+                {
+                  'id': 'c',
+                  'name': 'R7c',
+                  'priceCents': 99900,
+                  'stock': 0,
+                  'defaultSku': {
+                    'specification': 'Different price',
+                    'salePriceCents': 88800,
+                  },
+                },
+              ],
+        'total': q == 'missing' ? 0 : 2,
+      };
+      await _pump(tester, ShopHomePage(controller: controller));
+      final field = find.byKey(const Key('shop-search'));
+      await tester.enterText(field, 'R7');
+      await tester.pump(const Duration(milliseconds: 310));
+      home.complete({
+        'categories': [
+          {'id': 'category-id', 'name': 'Rings'},
+        ],
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Sizing kit'), findsOneWidget);
+      expect(find.textContaining('9.80'), findsOneWidget);
+      expect(find.text('Different price'), findsNothing);
+      expect(find.text('Out of stock'), findsOneWidget);
+      await tester.tap(find.text('Rings'));
+      await tester.pumpAndSettle();
+      await tester.enterText(field, 'missing');
+      await tester.pump(const Duration(milliseconds: 310));
+      await tester.pumpAndSettle();
+      expect(find.text('No matching products'), findsOneWidget);
+      await tester.tap(find.text('Clear filters'));
+      await tester.pumpAndSettle();
+      expect(controller.filters.last, '/null/1');
+      expect(find.text('Sizing kit'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'market failure leaves the product readable and retryable but cannot buy',
+    (tester) async {
+      final controller = _Controller()..marketDown = true;
+      await _pump(
+        tester,
+        GlobalShopProductPage(controller: controller, productId: 'uuid-watch'),
+      );
+      expect(find.text('Watch details'), findsOneWidget);
+      FilledButton buy() => tester.widget<FilledButton>(
+        find.byKey(const Key('global-product-buy-now')),
+      );
+      expect(buy().onPressed, isNull);
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.byKey(const Key('global-product-add-cart')),
+            )
+            .onPressed,
+        isNull,
+      );
+      controller.marketDown = false;
+      await tester.ensureVisible(find.text('Try again'));
+      await tester.tap(find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(buy().onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'changing a variable-price SKU clears the quantity and updates the summary',
+    (tester) async {
+      final controller = _Controller()
+        ..product = {
+          'id': 'r7',
+          'name': 'R7',
+          'skus': [
+            {
+              'id': 'kit',
+              'specification': 'Sizing kit',
+              'salePriceCents': 980,
+              'stock': 4,
+            },
+            {
+              'id': 'black',
+              'specification': 'Black ring',
+              'salePriceCents': 89800,
+              'stock': 1,
+            },
+            {
+              'id': 'empty',
+              'specification': 'Sold',
+              'salePriceCents': 78800,
+              'stock': 0,
+            },
+          ],
+        };
+      await _pump(
+        tester,
+        GlobalShopProductPage(controller: controller, productId: 'r7'),
+      );
+      String selection() => tester
+          .widget<Text>(find.byKey(const Key('shop-selected-offer')))
+          .data!;
+      expect(selection(), contains('Sizing kit × 1'));
+      await tester.tap(find.byIcon(Icons.add));
+      await tester.pumpAndSettle();
+      expect(selection(), contains('19.60'));
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Sold'))
+            .onSelected,
+        isNull,
+      );
+      await tester.tap(find.text('Black ring'));
+      await tester.pumpAndSettle();
+      expect(selection(), contains('Black ring × 1'));
+      expect(selection(), contains('898.00'));
+      await tester.tap(find.byKey(const Key('global-product-add-cart')));
+      await tester.pumpAndSettle();
+      expect(controller.cartUpdates.single['skuId'], 'black');
+      expect(controller.cartUpdates.single['quantity'], 1);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
     },
   );
 

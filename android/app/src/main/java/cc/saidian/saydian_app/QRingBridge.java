@@ -26,6 +26,9 @@ import com.oudmon.ble.base.bluetooth.BleAction;
 import com.oudmon.ble.base.bluetooth.BleBaseControl;
 import com.oudmon.ble.base.bluetooth.BleOperateManager;
 import com.oudmon.ble.base.bluetooth.DeviceManager;
+import com.oudmon.ble.base.bluetooth.HealthDataRequestPolicy;
+import com.oudmon.ble.base.bluetooth.task.BleTaskCategory;
+import com.oudmon.ble.base.bluetooth.task.BleTaskCompletionMode;
 import com.oudmon.ble.base.communication.CommandHandle;
 import com.oudmon.ble.base.communication.ICommandResponse;
 import com.oudmon.ble.base.communication.LargeDataHandler;
@@ -56,18 +59,14 @@ import com.oudmon.ble.base.communication.req.TouchControlReq;
 import com.oudmon.ble.base.communication.rsp.AppSportRsp;
 import com.oudmon.ble.base.communication.rsp.BaseRspCmd;
 import com.oudmon.ble.base.communication.rsp.BatteryRsp;
-import com.oudmon.ble.base.communication.rsp.BloodOxygenSettingRsp;
 import com.oudmon.ble.base.communication.rsp.CameraNotifyRsp;
 import com.oudmon.ble.base.communication.rsp.DeviceSupportFunctionRsp;
 import com.oudmon.ble.base.communication.rsp.HRVRsp;
 import com.oudmon.ble.base.communication.rsp.HRVSettingRsp;
-import com.oudmon.ble.base.communication.rsp.HeartRateSettingRsp;
 import com.oudmon.ble.base.communication.rsp.PressureRsp;
-import com.oudmon.ble.base.communication.rsp.PressureSettingRsp;
 import com.oudmon.ble.base.communication.rsp.ReadHeartRateRsp;
 import com.oudmon.ble.base.communication.rsp.SetTimeRsp;
 import com.oudmon.ble.base.communication.rsp.StartHeartRateRsp;
-import com.oudmon.ble.base.communication.rsp.BloodSugarLipidsSettingRsp;
 import com.oudmon.ble.base.communication.rsp.TimeFormatRsp;
 import com.oudmon.ble.base.communication.rsp.TouchControlResp;
 import com.oudmon.ble.base.communication.sport.SportPlusEntity;
@@ -135,11 +134,7 @@ public final class QRingBridge
     private int sportLiveGeneration;
     private boolean sportHeartEnabled;
     private boolean manualResultEmitted;
-    private Boolean autoHeart;
-    private Boolean autoOxygen;
-    private Boolean autoStress;
-    private Boolean autoHrv;
-    private Boolean autoTemperature;
+    private QRingTrendReadback trendReadback;
     private int connectionGeneration;
     private int monitoringPoisonGeneration = -1;
     private String batteryUpdatedAt;
@@ -1391,6 +1386,13 @@ public final class QRingBridge
                 && pendingConnect == null && !recoveryConnecting && !cancellingConnection;
     }
 
+    private QRingTrendReadback trends() {
+        if (trendReadback == null || !trendReadback.matches(connectionGeneration, connectedId, recoveryContext)) {
+            trendReadback = new QRingTrendReadback(connectionGeneration, connectedId, recoveryContext);
+        }
+        return trendReadback;
+    }
+
     private Map<String, Object> capabilities() {
         Map<String, Object> value = new HashMap<>();
         value.put("resolved", resolved());
@@ -1426,14 +1428,10 @@ public final class QRingBridge
             metrics.add("blood_pressure");
             if (setTimeFlags.mSupportAppMeasure) manual.add("blood_pressure");
         }
-        if (setTimeFlags.supportsPressure()) {
-            metrics.add("stress");
-            manual.add("stress");
-        }
-        if (setTimeFlags.supportsHrv()) {
-            metrics.add("hrv");
-            manual.add("hrv");
-        }
+        if (setTimeFlags.supportsPressure() || trends().supports("stress")) metrics.add("stress");
+        if (setTimeFlags.supportsHrv() || trends().supports("hrv")) metrics.add("hrv");
+        if (setTimeFlags.supportsPressure()) manual.add("stress");
+        if (setTimeFlags.supportsHrv()) manual.add("hrv");
         if (setTimeFlags.supportsTemperature() || supportFlags.supportIntervalTemperature
                 || supportFlags.supportSkinTemperature) {
             metrics.add("body_temperature");
@@ -1453,8 +1451,7 @@ public final class QRingBridge
         if (canOpenRemoteCamera()) features.add("camera");
         if (supportsGesture()) features.add("gesture_control");
         if (supportFlags.supportIntervalHeartRate || supportFlags.supportIntervalBloodOxygen
-                || supportFlags.supportIntervalTemperature || setTimeFlags.supportsPressure()
-                || setTimeFlags.supportsHrv()) {
+                || supportFlags.supportIntervalTemperature || metrics.contains("stress") || metrics.contains("hrv")) {
             features.add("health_monitoring");
         }
         value.put("metrics", metrics);
@@ -1727,25 +1724,31 @@ public final class QRingBridge
                         () -> syncDay(day, 3)));
                 break;
             case 3:
-                if (!supportsMetric("blood_oxygen", false)) { syncDay(day, 4); return; }
+                if (!supportsMetric("blood_oxygen", false)) { syncTrends(day); return; }
                 manager.getBloodOxygen(day, callback("blood_oxygen",
                         value -> QRingRecordMapper.oxygenRecords(
                                 connectedId, connectedName, firmwareVersion, day, value),
-                        () -> syncDay(day, 4)));
+                        () -> syncTrends(day)));
                 break;
             case 4:
                 if (!supportsMetric("stress", false)) { syncDay(day, 5); return; }
-                manager.getPressure(day, callback("stress",
+                final long stressStart = QRingRecordMapper.dayStart(day);
+                BleOperateManager.HealthDataCallback<PressureRsp> stress = callback("stress",
                         value -> QRingRecordMapper.stressRecords(
-                                connectedId, connectedName, firmwareVersion, day, value),
-                        () -> syncDay(day, 5)));
+                                connectedId, connectedName, firmwareVersion, day, stressStart, value),
+                        () -> syncDay(day, 5));
+                if (setTimeFlags.supportsPressure()) manager.getPressure(day, stress);
+                else readConfirmedTrend("stress", day, stressStart, PressureRsp.class, stress);
                 break;
             case 5:
                 if (!supportsMetric("hrv", false)) { syncDay(day, 6); return; }
-                manager.getHrv(day, callback("hrv",
+                final long hrvStart = QRingRecordMapper.dayStart(day);
+                BleOperateManager.HealthDataCallback<HRVRsp> hrv = callback("hrv",
                         value -> QRingRecordMapper.hrvRecords(
-                                connectedId, connectedName, firmwareVersion, day, value),
-                        () -> syncDay(day, 6)));
+                                connectedId, connectedName, firmwareVersion, day, hrvStart, value),
+                        () -> syncDay(day, 6));
+                if (setTimeFlags.supportsHrv()) manager.getHrv(day, hrv);
+                else readConfirmedTrend("hrv", day, hrvStart, HRVRsp.class, hrv);
                 break;
             case 6:
                 if (!supportsMetric("body_temperature", false)) { syncDay(day + 1, 0); return; }
@@ -1756,6 +1759,65 @@ public final class QRingBridge
                 break;
             default:
                 syncDay(day + 1, 0);
+        }
+    }
+
+    // SDK 1.0.0.86 returns a synthetic empty result from getHrv/getPressure when the
+    // time packet omits the flag. Use the SDK's queued read commands only after a
+    // separate, typed switch reply, preserving its two pressure protocols.
+    private <T extends BaseRspCmd> void readConfirmedTrend(String metric, int day, long start,
+            Class<T> type, BleOperateManager.HealthDataCallback<T> target) {
+        QRingTrendReadback scope = trends();
+        MethodChannel.Result sync = pendingSync;
+        if (sync == null || !scope.supports(metric) || day < 0 || day > 6 || factoryInitializationPending()) {
+            target.onError(-1, "unconfirmed");
+            return;
+        }
+        boolean file = "stress".equals(metric) && scope.needsPressureFile();
+        String name = "read_" + metric + "_" + day;
+        Runnable timeout = () -> target.onError(-1, "timeout");
+        // History tickets in callback() discard late/duplicate completions.
+        main.postDelayed(timeout, file ? 31_000 : 6_000);
+        java.util.function.Consumer<BaseRspCmd> complete = response -> {
+            main.removeCallbacks(timeout);
+            if (type.isInstance(response) && response.getStatus() == BaseRspCmd.RESULT_OK &&
+                    QRingTrendReadback.complete(response)) {
+                target.onSuccess(type.cast(response));
+            } else {
+                target.onError(-1, "incomplete");
+            }
+        };
+        try {
+            String task;
+            if (file) {
+                long seconds = HealthDataRequestPolicy.commandDayStartUnixSeconds(start / 1000L,
+                        java.util.TimeZone.getDefault().getOffset(start) / 1000);
+                task = manager.submitManagedTask(name, BleTaskCategory.LARGE_DATA, BleTaskCompletionMode.CUSTOM,
+                        30_000L, null, handle -> main.post(() -> {
+                            if (!handle.isActive() || pendingSync != sync || !resolved() || scope != trends()) {
+                                if (handle.isActive()) handle.fail(-1, "connection changed");
+                                complete.accept(null);
+                                return;
+                            }
+                            try {
+                                LargeDataHandler.getInstance().syncOtherDataPressure(handle.id(), seconds, day, value -> {
+                                    if (!handle.isActive()) return;
+                                    if (value == null) handle.fail(-1, "missing pressure data");
+                                    else handle.success(value);
+                                    complete.accept(value);
+                                });
+                            } catch (RuntimeException unavailable) {
+                                if (handle.isActive()) handle.fail(-1, "pressure read unavailable");
+                                complete.accept(null);
+                            }
+                        }));
+            } else {
+                BaseReqCmd command = scope.historyCommand(metric, day);
+                task = command == null ? null : manager.submitCommandTask(name, command, complete::accept);
+            }
+            if (task == null) complete.accept(null);
+        } catch (RuntimeException unavailable) {
+            complete.accept(null);
         }
     }
 
@@ -2009,81 +2071,97 @@ public final class QRingBridge
         });
     }
 
+    // Probe only missing flags once per connection, after the first core reads. A manual
+    // settings refresh can retry a missing reply without reconnecting or changing any switch.
+    private void syncTrends(int day) {
+        if (!resolved()) {
+            failPendingSync("NOT_CONNECTED", "戒指连接已改变");
+            return;
+        }
+        if (day != 0 || monitoringPoisonGeneration == connectionGeneration) {
+            syncDay(day, 4);
+            return;
+        }
+        List<String> types = new ArrayList<>();
+        if (trends().needsProbe("stress", setTimeFlags.supportsPressure())) types.add("stress");
+        if (trends().needsProbe("hrv", setTimeFlags.supportsHrv())) types.add("hrv");
+        MethodChannel.Result sync = pendingSync;
+        readSwitches(types, () -> pendingSync == sync && sync != null, values -> {
+            if (values == null) failPendingSync("NOT_CONNECTED", "戒指连接已改变");
+            else syncDay(day, 4);
+        });
+    }
+
     private void readAutoSettings(MethodChannel.Result result) {
         if (!resolved()) {
             result.error("NOT_CONNECTED", "请先连接戒指", null);
             return;
         }
-        autoHeart = autoOxygen = autoStress = autoHrv = autoTemperature = null;
-        CommandHandle.getInstance().executeReqCmd(
-                HeartRateSettingReq.getReadInstance(),
-                (ICommandResponse<HeartRateSettingRsp>) heart -> main.post(() -> {
-                    autoHeart = heart != null && heart.getStatus() == BaseRspCmd.RESULT_OK
-                            ? heart.isEnable() : null;
-                    readAutoOxygen(result);
-                }));
+        List<String> types = new ArrayList<>();
+        types.add("heartRate");
+        if (supportsMetric("blood_oxygen", false)) types.add("bloodOxygen");
+        types.add("stress");
+        types.add("hrv");
+        if (supportsMetric("body_temperature", false)) types.add("bodyTemperature");
+        readSwitches(types, () -> true, values -> {
+            if (values == null) result.error("NOT_CONNECTED", "戒指连接已改变", null);
+            else result.success(values);
+        });
     }
 
-    private void readAutoOxygen(MethodChannel.Result result) {
-        if (!supportsMetric("blood_oxygen", false)) {
-            readAutoStress(result);
-            return;
+    private void readSwitches(List<String> types, java.util.function.BooleanSupplier active,
+            java.util.function.Consumer<Map<String, Object>> finish) {
+        final QRingTrendReadback scope = trends();
+        final Map<String, Object> values = new HashMap<>();
+        class Sequence {
+            int index;
+            boolean changed;
+            boolean finished;
+
+            void next() {
+                if (!active.getAsBoolean()) return;
+                if (!resolved() || scope != trends()) { finish.accept(null); return; }
+                if (index == types.size()) {
+                    finished = true;
+                    if (changed) {
+                        Map<String, Object> updated = capabilities();
+                        updated.put("deviceId", connectedId);
+                        emit("capabilitiesUpdated", updated);
+                    }
+                    finish.accept(values);
+                    return;
+                }
+                String type = types.get(index++);
+                int ticket = index;
+                Runnable timeout = () -> accept(ticket, type, null);
+                main.postDelayed(timeout, 2500);
+                try {
+                    readMonitoringSetting(type, setting -> {
+                        main.removeCallbacks(timeout);
+                        accept(ticket, type, setting);
+                    });
+                } catch (RuntimeException unavailable) {
+                    main.removeCallbacks(timeout);
+                    accept(ticket, type, null);
+                }
+            }
+
+            void accept(int ticket, String type, QRingMonitoringSetting setting) {
+                if (finished || !active.getAsBoolean() || ticket != index) return;
+                if (!resolved() || scope != trends()) {
+                    finished = true;
+                    finish.accept(null);
+                    return;
+                }
+                if (setting != null) values.put(type, setting.enabled);
+                if (scope.accept(type, setting)
+                        && ("hrv".equals(type) ? !setTimeFlags.supportsHrv() : !setTimeFlags.supportsPressure())) {
+                    changed = true;
+                }
+                next();
+            }
         }
-        CommandHandle.getInstance().executeReqCmd(
-                BloodOxygenSettingReq.getReadInstance(),
-                (ICommandResponse<BloodOxygenSettingRsp>) oxygen -> main.post(() -> {
-                    autoOxygen = oxygen != null && oxygen.getStatus() == BaseRspCmd.RESULT_OK
-                            ? oxygen.isEnable() : null;
-                    readAutoStress(result);
-                }));
-    }
-
-    private void readAutoStress(MethodChannel.Result result) {
-        if (!supportsMetric("stress", false)) {
-            readAutoHrv(result);
-            return;
-        }
-        CommandHandle.getInstance().executeReqCmd(
-                PressureSettingReq.getReadInstance(),
-                (ICommandResponse<PressureSettingRsp>) pressure -> main.post(() -> {
-                    autoStress = pressure != null && pressure.getStatus() == BaseRspCmd.RESULT_OK
-                            ? pressure.isEnable() : null;
-                    readAutoHrv(result);
-                }));
-    }
-
-    private void readAutoHrv(MethodChannel.Result result) {
-        if (!supportsMetric("hrv", false)) {
-            readAutoTemperature(result);
-            return;
-        }
-        CommandHandle.getInstance().executeReqCmd(
-                HrvSettingReq.getReadInstance(),
-                (ICommandResponse<HRVSettingRsp>) hrv -> main.post(() -> {
-                    autoHrv = hrv != null && hrv.getStatus() == BaseRspCmd.RESULT_OK
-                            ? hrv.isEnable() : null;
-                    readAutoTemperature(result);
-                }));
-    }
-
-    private void readAutoTemperature(MethodChannel.Result result) {
-        if (!supportsMetric("body_temperature", false)) { result.success(autoSettings()); return; }
-        CommandHandle.getInstance().executeReqCmd(SugarLipidsSettingReq.getReadTemperatureInstance(),
-                (ICommandResponse<BloodSugarLipidsSettingRsp>) response -> main.post(() -> {
-                    QRingMonitoringSetting setting = QRingMonitoringSetting.read("bodyTemperature", response);
-                    autoTemperature = setting == null ? null : setting.enabled;
-                    result.success(autoSettings());
-                }));
-    }
-
-    private Map<String, Object> autoSettings() {
-        Map<String, Object> value = new HashMap<>();
-        if (autoHeart != null) value.put("heartRate", autoHeart);
-        if (autoOxygen != null) value.put("bloodOxygen", autoOxygen);
-        if (autoStress != null) value.put("stress", autoStress);
-        if (autoHrv != null) value.put("hrv", autoHrv);
-        if (autoTemperature != null) value.put("bodyTemperature", autoTemperature);
-        return value;
+        new Sequence().next();
     }
 
     private String monitoringMetric(String type) {
@@ -2103,6 +2181,7 @@ public final class QRingBridge
             case "heartRate": request = HeartRateSettingReq.getReadInstance(); break;
             case "bloodOxygen": request = BloodOxygenSettingReq.getReadInstance(); break;
             case "stress": request = PressureSettingReq.getReadInstance(); break;
+            case "hrv": request = HrvSettingReq.getReadInstance(); break;
             case "bodyTemperature": request = SugarLipidsSettingReq.getReadTemperatureInstance(); break;
             default: callback.accept(null); return;
         }
@@ -2202,7 +2281,6 @@ public final class QRingBridge
                     HrvSettingReq.getWriteInstance(enabled),
                     (ICommandResponse<HRVSettingRsp>) response -> main.post(() -> {
                         if (response != null && response.getStatus() == BaseRspCmd.RESULT_OK) {
-                            autoHrv = enabled;
                             result.success(null);
                         } else result.error("QRING_SETTING_FAILED", "自动 HRV 设置失败", null);
                     }));
@@ -2632,7 +2710,8 @@ public final class QRingBridge
     private void emit(String type, Map<String, Object> payload) {
         if ("healthRecord".equals(type)
                 && !QRingInitializationPolicy.healthRecordAllowed(payload, factorySyncNotBefore())) return;
-        final boolean ownerData = "healthRecord".equals(type) || "sleepReadStatus".equals(type);
+        final boolean ownerData = "healthRecord".equals(type) || "sleepReadStatus".equals(type)
+                || ("capabilitiesUpdated".equals(type) && payload.containsKey("deviceId"));
         final int generation = connectionGeneration;
         final String id = connectedId, context = recoveryContext;
         main.post(() -> {

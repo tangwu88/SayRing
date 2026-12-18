@@ -135,7 +135,8 @@ class _SportOverviewPageState extends State<SportOverviewPage> {
       builder: (context, _) => RefreshIndicator(
         onRefresh: _refreshActivity,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
           children: [
             if (_loading) const LinearProgressIndicator(),
             if (_loadFailed)
@@ -1244,7 +1245,8 @@ class _SportRecordsPageState extends State<SportRecordsPage> {
           return RefreshIndicator(
             onRefresh: _refresh,
             child: ListView.separated(
-              padding: const EdgeInsets.all(16),
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
               itemCount: records.length + (notice == null ? 0 : 1),
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
@@ -1273,9 +1275,36 @@ class _SportRecordsPageState extends State<SportRecordsPage> {
                     ),
                   );
                 }
-                return _SportRecordTile(
+                final position = index - (notice == null ? 0 : 1);
+                final record = records[position];
+                final start = record.startedAt?.toLocal();
+                final previous = position > 0
+                    ? records[position - 1].startedAt?.toLocal()
+                    : null;
+                final tile = _SportRecordTile(
                   controller: widget.controller,
-                  record: records[index - (notice == null ? 0 : 1)],
+                  record: record,
+                );
+                if (start == null || DateUtils.isSameDay(start, previous)) {
+                  return tile;
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          MaterialLocalizations.of(
+                            context,
+                          ).formatMediumDate(start),
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                    ),
+                    tile,
+                  ],
                 );
               },
             ),
@@ -1308,7 +1337,11 @@ class _SportRecordTile extends StatelessWidget {
             parameters: [
               duration.inMinutes,
               duration.inSeconds.remainder(60) > 0
-                  ? '${duration.inSeconds.remainder(60)}秒'
+                  ? uiCopy(
+                      context,
+                      '{p0}秒',
+                      parameters: [duration.inSeconds.remainder(60)],
+                    )
                   : '',
             ],
           )
@@ -1330,8 +1363,8 @@ class _SportRecordTile extends StatelessWidget {
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         leading: const CircleAvatar(
-          backgroundColor: Color(0xFFE8F1FF),
-          foregroundColor: Color(0xFF1D3B6F),
+          backgroundColor: SaydianColors.techBlueSoft,
+          foregroundColor: SaydianColors.techBlue,
           child: Icon(Icons.route_rounded),
         ),
         title: Text(
@@ -1344,7 +1377,7 @@ class _SportRecordTile extends StatelessWidget {
         trailing: Text(
           record.startedAt == null
               ? '--'
-              : DateFormat('MM/dd').format(record.startedAt!.toLocal()),
+              : DateFormat('HH:mm').format(record.startedAt!.toLocal()),
           style: const TextStyle(color: SaydianColors.muted),
         ),
       ),

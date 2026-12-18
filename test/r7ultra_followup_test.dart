@@ -7,7 +7,10 @@ import 'package:saydian_app/l10n/generated/app_localizations.dart';
 import 'package:saydian_app/services/app_controller.dart';
 import 'package:saydian_app/ui/pages.dart';
 
-class _Controller extends Fake implements AppController {
+class _Controller extends Fake with ChangeNotifier implements AppController {
+  @override
+  final Object shopSession = Object();
+
   final queries = <(String?, String?)>[];
   final mapRequests = <List<SportRoutePoint>>[];
   bool failMap = false;

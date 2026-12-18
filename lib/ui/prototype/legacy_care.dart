@@ -305,17 +305,32 @@ class _CareShareSettingsPageState extends State<CareShareSettingsPage> {
     return Card(
       child: Column(
         children: [
-          ListTile(
-            title: Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-            trailing: TextButton(
-              onPressed: _canEdit
-                  ? () => _setGroup(values.keys, !allEnabled)
-                  : null,
-              child: Text(
-                allEnabled ? uiCopy(context, "全部关闭") : uiCopy(context, "全选"),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 8, 6),
+            child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _canEdit
+                        ? () => _setGroup(values.keys, !allEnabled)
+                        : null,
+                    child: Text(
+                      allEnabled
+                          ? uiCopy(context, "全部关闭")
+                          : uiCopy(context, "全选"),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

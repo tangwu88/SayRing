@@ -1,8 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saydian_app/l10n/generated/app_localizations.dart';
 import 'package:saydian_app/ui/review_demo_page.dart';
 
 void main() {
+  testWidgets('English demo uses translated metrics and units in both views', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: ReviewDemoPage(onExit: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Heart rate'), findsOneWidget);
+    expect(find.text('Blood oxygen'), findsOneWidget);
+    final steps = find.byKey(const Key('review-demo-metric-steps'));
+    await tester.ensureVisible(steps);
+    await tester.pumpAndSettle();
+    expect(find.text('Steps'), findsOneWidget);
+    expect(find.text('8,250 steps'), findsOneWidget);
+    await tester.tap(steps);
+    await tester.pumpAndSettle();
+    expect(find.text('Steps · Sample'), findsOneWidget);
+    expect(find.text('Unit: steps · Sample value'), findsOneWidget);
+    expect(find.textContaining('步'), findsNothing);
+  });
+
   testWidgets('public review demo is labeled and explores health and sleep', (
     tester,
   ) async {

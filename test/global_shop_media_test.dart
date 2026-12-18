@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saydian_app/l10n/generated/app_localizations.dart';
 import 'package:saydian_app/services/app_controller.dart';
+import 'package:saydian_app/services/global_environment.dart';
+import 'package:saydian_app/ui/global_shop_widgets.dart';
 import 'package:saydian_app/ui/shop_pages.dart';
 import 'package:saydian_app/ui/global_shop_pages.dart';
 import 'package:saydian_app/ui/widgets/safe_network_image.dart';
@@ -128,6 +132,105 @@ void _expectOnlyAllowedMedia(List<String> urls) {
 }
 
 void main() {
+  const path = '/api/saydian-app/v2/files/12345678-1234-1234-1234-123456789abc';
+  const file = 'https://app.saydian.cn$path';
+  const base = 'https://app.saydian.cn/global$path';
+  test('only exact public UUID product files use the image gateway', () {
+    for (final size in [160, 480, 960]) {
+      for (final url in [file, path, base]) {
+        expect(
+          GlobalEnvironment.shopImageVariant(
+            GlobalEnvironment.media(url),
+            size,
+          ),
+          '$base/image?width=$size',
+        );
+      }
+    }
+    for (final url in [
+      ..._blockedMedia,
+      ..._allowedMedia.values,
+      '$file?token=x',
+      '$base?token=x',
+      '$file#x',
+      '$base/image?width=480',
+      'https://other.invalid$path',
+      'https://user@app.saydian.cn$path',
+    ]) {
+      expect(GlobalEnvironment.shopImageVariant(url, 480), isNull);
+    }
+    expect(GlobalEnvironment.shopImageVariant(file, 481), isNull);
+    expect(GlobalEnvironment.media('$file/image?width=480'), isEmpty);
+  });
+
+  testWidgets(
+    'small image failure falls back to the valid original, zoom requests the original',
+    (tester) async {
+      final cache = PaintingBinding.instance.imageCache;
+      const thumb = SafeNetworkImageProvider('$base/image?width=480');
+      const full = SafeNetworkImageProvider(file);
+      final pending = Completer<ImageInfo>();
+      cache.putIfAbsent(
+        thumb,
+        () => OneFrameImageStreamCompleter(pending.future),
+      );
+      cache.putIfAbsent(
+        full,
+        () => OneFrameImageStreamCompleter(Completer<ImageInfo>().future),
+      );
+      addTearDown(cache.clear);
+      await _pumpShop(tester, const GlobalShopImage(file, pixels: 480));
+      expect(_networkImageUrls(tester), [thumb.url]);
+      pending.completeError(StateError('unavailable'));
+      await tester.pumpAndSettle();
+      // Flutter keeps the failed Image mounted around its error builder.
+      expect(
+        _networkImageUrls(tester).where((url) => url == file),
+        hasLength(1),
+      );
+      await _pumpShop(tester, const GlobalShopImage(file, pixels: null));
+      expect(_networkImageUrls(tester), contains(file));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'long description starts only near-viewport image loads while offline',
+    (tester) async {
+      final cache = PaintingBinding.instance.imageCache;
+      addTearDown(cache.clear);
+      for (var i = 0; i < 30; i++) {
+        final url =
+            '${base.substring(0, base.length - 2)}${i.toString().padLeft(2, '0')}/image?width=960';
+        cache.putIfAbsent(
+          SafeNetworkImageProvider(url),
+          () => OneFrameImageStreamCompleter(Completer<ImageInfo>().future),
+        );
+      }
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GlobalShopProductPage(
+            controller: _LongDescription(file),
+            productId: 'test-product',
+          ),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final first = _networkImageUrls(tester);
+      expect(first.length, inInclusiveRange(1, 3));
+      expect(first.every((url) => url.endsWith('/image?width=960')), isTrue);
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -1100));
+      await tester.pumpAndSettle();
+      expect(
+        _networkImageUrls(tester).toSet().difference(first.toSet()),
+        isNotEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'global product list blocks domestic pictures and keeps global media',
     (tester) async {
@@ -158,4 +261,20 @@ void main() {
     _expectOnlyAllowedMedia(urls);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _LongDescription extends _ShopMediaController {
+  _LongDescription(this.file);
+  final String file;
+  @override
+  Future<Map<String, Object?>> loadGlobalShopProduct(String id) async => {
+    'id': id,
+    'name': 'Long description',
+    'priceCents': 100,
+    'detailHtml': List.generate(
+      30,
+      (i) =>
+          '<img src="${file.substring(0, file.length - 2)}${i.toString().padLeft(2, '0')}">',
+    ).join(),
+  };
 }

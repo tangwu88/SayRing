@@ -476,11 +476,18 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
             child: ListView(
-              padding: const EdgeInsets.all(24),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(22, 8, 22, 24),
               children: [
                 const Center(child: SaydianBrandLockup()),
-                const SizedBox(height: 28),
-                Text(title, style: Theme.of(context).textTheme.headlineMedium),
+                const SizedBox(height: 20),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.headlineMedium,
+                  ),
+                ),
                 const SizedBox(height: 20),
                 if (_loading) const LinearProgressIndicator(),
                 if (_capabilities == null && !_loading)
@@ -496,6 +503,7 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                   ),
                 Form(
                   key: _form,
+                  autovalidateMode: AutovalidateMode.onUnfocus,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -527,6 +535,9 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                       const SizedBox(height: 12),
                       TextFormField(
                         key: const Key('auth-contact'),
+                        textInputAction: TextInputAction.next,
+                        enableSuggestions: false,
+
                         controller: _contact,
                         enabled: !_busy,
                         keyboardType: _channel == AccountChannel.email
@@ -569,6 +580,8 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                         const SizedBox(height: 12),
                         TextFormField(
                           key: const Key('auth-code'),
+                          textInputAction: TextInputAction.next,
+
                           controller: _code,
                           enabled: !_busy,
                           keyboardType: TextInputType.number,
@@ -607,6 +620,13 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                       const SizedBox(height: 12),
                       TextFormField(
                         key: const Key('auth-password'),
+                        textInputAction: _accountSetupMode
+                            ? TextInputAction.next
+                            : TextInputAction.done,
+                        onFieldSubmitted: _accountSetupMode || _busy
+                            ? null
+                            : (_) => _submit(),
+
                         controller: _password,
                         enabled: !_busy,
                         obscureText: _obscured,
@@ -641,6 +661,11 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                         const SizedBox(height: 12),
                         TextFormField(
                           key: const Key('auth-confirm-password'),
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: _busy || !canRegister
+                              ? null
+                              : (_) => _submit(),
+
                           controller: _confirmation,
                           enabled: !_busy,
                           obscureText: _obscured,
@@ -686,7 +711,7 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                                       ? '我确认已满14周岁'
                                       : 'I confirm that I am at least 14 years old.',
                                   style: const TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 14,
                                     height: 1.4,
                                   ),
                                 ),
@@ -708,7 +733,7 @@ class _GlobalAuthPageState extends State<GlobalAuthPage> {
                               title: Text(
                                 l.agreeToTerms,
                                 style: const TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 14,
                                   height: 1.4,
                                 ),
                               ),

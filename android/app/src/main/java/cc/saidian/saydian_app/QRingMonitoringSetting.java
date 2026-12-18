@@ -9,6 +9,7 @@ import com.oudmon.ble.base.communication.rsp.BaseRspCmd;
 import com.oudmon.ble.base.communication.rsp.BloodOxygenSettingRsp;
 import com.oudmon.ble.base.communication.rsp.BloodSugarLipidsSettingRsp;
 import com.oudmon.ble.base.communication.rsp.HeartRateSettingRsp;
+import com.oudmon.ble.base.communication.rsp.HRVSettingRsp;
 import com.oudmon.ble.base.communication.rsp.PressureSettingRsp;
 import com.oudmon.ble.base.communication.rsp.MixtureRsp;
 import java.util.HashMap;
@@ -41,6 +42,9 @@ public final class QRingMonitoringSetting {
                 if (!(response instanceof BloodOxygenSettingRsp)) return null;
                 BloodOxygenSettingRsp oxygen = (BloodOxygenSettingRsp) response;
                 return new QRingMonitoringSetting(oxygen.isEnable(), oxygen.getInterval() & 0xff, 1);
+            case "hrv":
+                if (!(response instanceof HRVSettingRsp)) return null;
+                return new QRingMonitoringSetting(((HRVSettingRsp) response).isEnable(), 0, 0);
             case "stress":
                 if (!(response instanceof PressureSettingRsp)) return null;
                 PressureSettingRsp pressure = (PressureSettingRsp) response;

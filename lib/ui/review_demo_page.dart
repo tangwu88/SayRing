@@ -162,15 +162,25 @@ class _DemoHealthPage extends StatelessWidget {
         style: Theme.of(context).textTheme.titleMedium,
       ),
       const SizedBox(height: 8),
-      for (final metric in _demoMetrics)
+      for (final metric in _demoMetrics(context))
         Card(
           child: ListTile(
             key: Key('review-demo-metric-${metric.key}'),
             leading: Icon(metric.icon, color: SaydianColors.techIndigo),
-            title: Text(metric.title),
-            trailing: Text(
-              metric.value,
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+            title: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              children: [
+                Text(metric.title),
+                Text(
+                  metric.value,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
             ),
             onTap: () => onOpen(
               uiCopy(context, "{p0} · 示例", parameters: [metric.title]),
@@ -194,16 +204,28 @@ class _DemoMetric {
   final String unit;
 }
 
-final _demoMetrics = [
-  _DemoMetric('heart', '心率', '72 bpm', Icons.favorite_outline, '次/分钟'),
+List<_DemoMetric> _demoMetrics(BuildContext context) => [
+  _DemoMetric(
+    'heart',
+    uiCopy(context, "心率"),
+    '72 bpm',
+    Icons.favorite_outline,
+    uiCopy(context, "次/分钟"),
+  ),
   _DemoMetric(
     'oxygen',
-    uiCopy(null, "血氧"),
+    uiCopy(context, "血氧"),
     '98%',
     Icons.water_drop_outlined,
     '%',
   ),
-  _DemoMetric('steps', '步数', '8,250 步', Icons.directions_walk, '步'),
+  _DemoMetric(
+    'steps',
+    uiCopy(context, "步数"),
+    uiCopy(context, "{p0} 步", parameters: const ["8,250"]),
+    Icons.directions_walk,
+    uiCopy(context, "步"),
+  ),
 ];
 
 class _DemoMetricDetail extends StatelessWidget {

@@ -92,7 +92,7 @@ class _AppShellState extends State<AppShell> {
               ),
               NavigationDestination(
                 icon: const Icon(Icons.circle_outlined),
-                selectedIcon: const Icon(Icons.circle_outlined),
+                selectedIcon: const Icon(Icons.radio_button_checked_rounded),
                 label: context.l10n.device,
               ),
               NavigationDestination(
@@ -122,25 +122,8 @@ class DashboardPage extends StatelessWidget {
   Widget _buildContent(BuildContext context) {
     final latest = controller.latestByMetric;
     final disconnected = controller.connectedDevice == null;
-    final supportedMetrics = [
-      if (controller.isWellnessOnly) ...[
-        HealthMetric.steps,
-        HealthMetric.distance,
-      ],
-      HealthMetric.bloodPressure,
-      HealthMetric.heartRate,
-      HealthMetric.bloodOxygen,
-      HealthMetric.bloodGlucose,
-      HealthMetric.bodyTemperature,
-      HealthMetric.ecg,
-      HealthMetric.hrv,
-      HealthMetric.stress,
-      HealthMetric.bodyComposition,
-      HealthMetric.bloodComposition,
-      HealthMetric.sleep,
-    ];
     final metrics = controller.homeHealthCardMetrics;
-    final hasEligibleCards = supportedMetrics.any(
+    final hasEligibleCards = controller.homeHealthCardLayout.order.any(
       controller.shouldShowHealthMetric,
     );
     return SafeArea(
@@ -243,97 +226,8 @@ class DashboardPage extends StatelessWidget {
                       ),
                       const SizedBox(height: 20),
                     ],
-                    _SectionTitle(
-                      title: context.l10n.healthData,
-                      actionLabel: context.l10n.allData,
-                      onEdit:
-                          controller.isWellnessOnly ||
-                              controller.homeHealthCardsLoading
-                          ? null
-                          : () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                settings: const RouteSettings(
-                                  name: 'home-health-card-editor',
-                                ),
-                                builder: (_) =>
-                                    HomeHealthCardsPage(controller: controller),
-                              ),
-                            ),
-                      onAction: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          settings: const RouteSettings(
-                            name: 'all-health-data',
-                          ),
-                          builder: (_) =>
-                              AllHealthDataPage(controller: controller),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (metrics.isEmpty)
-                      InlineNotice(
-                        key: const Key('dashboard-health-empty-notice'),
-                        message: hasEligibleCards && !controller.isWellnessOnly
-                            ? uiCopy(context, "首页暂无卡片，点击编辑添加")
-                            : disconnected
-                            ? devicePromptLabel(
-                                context,
-                                context.l10n.connectWatchForData,
-                              )
-                            : context.l10n.noHealthData,
-                        icon: Icons.watch_outlined,
-                        color: SaydianColors.blue,
-                        compact: true,
-                        centered: true,
-                        onTap: !hasEligibleCards && disconnected
-                            ? () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  settings: const RouteSettings(
-                                    name: 'device-search',
-                                  ),
-                                  builder: (_) =>
-                                      DeviceSearchPage(controller: controller),
-                                ),
-                              )
-                            : null,
-                      )
-                    else
-                      LayoutBuilder(
-                        key: const Key('dashboard-health-card-list'),
-                        builder: (context, constraints) {
-                          final twoColumns =
-                              metrics.length > 1 &&
-                              constraints.maxWidth >= 300 &&
-                              MediaQuery.textScalerOf(context).scale(1) <= 1.2;
-                          final width = twoColumns
-                              ? (constraints.maxWidth - 12) / 2
-                              : constraints.maxWidth;
-                          return Wrap(
-                            spacing: 12,
-                            runSpacing: 12,
-                            children: [
-                              for (final metric in metrics)
-                                SizedBox(
-                                  width: width,
-                                  child: RepaintBoundary(
-                                    child: HealthMetricCard(
-                                      key: ValueKey(
-                                        'home-health-card-${metric.wireName}',
-                                      ),
-                                      controller: controller,
-                                      metric: metric,
-                                      record: latest[metric],
-                                      compact: true,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          );
-                        },
-                      ),
-                    const SizedBox(height: 24),
                     _FeatureEntryGrid(
-                      commerceEnabled: controller.mallVisible,
+                      mallVisible: controller.mallVisible,
                       encyclopediaEnabled: controller.healthLibraryVisible,
                       onWeek:
                           controller.canOpenSleepOverview &&
@@ -384,19 +278,124 @@ class DashboardPage extends StatelessWidget {
                               SportOverviewPage(controller: controller),
                         ),
                       ),
-                      onMall: () => Navigator.of(context).push(
+                      onMall: () => _openShopHome(context, controller),
+                    ),
+                    const SizedBox(height: 12),
+                    _SectionTitle(
+                      title: context.l10n.healthData,
+                      actionLabel: context.l10n.allData,
+                      onAction: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          settings: const RouteSettings(name: 'shop-home'),
-                          builder: (_) => ShopHomePage(
-                            controller: controller,
-                            ordersPageBuilder: (_) => OrdersPage(
-                              controller: controller,
-                              initialStatus: null,
-                            ),
+                          settings: const RouteSettings(
+                            name: 'all-health-data',
                           ),
+                          builder: (_) =>
+                              AllHealthDataPage(controller: controller),
                         ),
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    if (controller.homeHealthCardsLoading)
+                      const LinearProgressIndicator()
+                    else if (metrics.isEmpty && hasEligibleCards)
+                      OutlinedButton.icon(
+                        key: const Key('edit-home-health-cards'),
+                        onPressed: () =>
+                            openHomeCardEditor(context, controller),
+                        icon: const Icon(Icons.add_rounded),
+                        label: Text(uiCopy(context, '添加首页卡片')),
+                      )
+                    else if (metrics.isEmpty)
+                      InlineNotice(
+                        key: const Key('dashboard-health-empty-notice'),
+                        message:
+                            controller.deviceCapabilityState ==
+                                    DeviceCapabilityState.loading &&
+                                !disconnected
+                            ? uiCopy(context, '正在读取设备功能')
+                            : disconnected
+                            ? devicePromptLabel(
+                                context,
+                                context.l10n.connectWatchForData,
+                              )
+                            : context.l10n.noHealthData,
+                        icon: Icons.watch_outlined,
+                        color: SaydianColors.blue,
+                        compact: true,
+                        centered: true,
+                        onTap: !hasEligibleCards && disconnected
+                            ? () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  settings: const RouteSettings(
+                                    name: 'device-search',
+                                  ),
+                                  builder: (_) =>
+                                      DeviceSearchPage(controller: controller),
+                                ),
+                              )
+                            : null,
+                      )
+                    else
+                      LayoutBuilder(
+                        key: const Key('dashboard-health-card-list'),
+                        builder: (context, constraints) {
+                          final twoColumns =
+                              metrics.length > 1 &&
+                              constraints.maxWidth >= 300 &&
+                              MediaQuery.textScalerOf(context).scale(1) <= 1.2;
+                          Widget card(
+                            HealthMetric metric, {
+                            bool paired = false,
+                          }) => RepaintBoundary(
+                            child: HealthMetricCard(
+                              key: ValueKey(
+                                'home-health-card-${metric.wireName}',
+                              ),
+                              controller: controller,
+                              metric: metric,
+                              record: latest[metric],
+                              compact: true,
+                              paired: paired,
+                            ),
+                          );
+                          // Each pair uses only its own tallest label. Wide text
+                          // gets a natural-height single column, including units.
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (
+                                var i = 0;
+                                i < metrics.length;
+                                i += twoColumns ? 2 : 1
+                              ) ...[
+                                if (i > 0) const SizedBox(height: 12),
+                                if (twoColumns && i + 1 < metrics.length)
+                                  IntrinsicHeight(
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Expanded(
+                                          child: card(metrics[i], paired: true),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: card(
+                                            metrics[i + 1],
+                                            paired: true,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                else
+                                  card(metrics[i]),
+                              ],
+                            ],
+                          );
+                        },
+                      ),
+                    const SizedBox(height: 24),
                   ],
                 ),
               ),
@@ -664,15 +663,10 @@ class _SleepQuickCardState extends State<_SleepQuickCard> {
         ? uiCopy(context, "睡眠缓存刷新失败，点击查看或重试")
         : latest == null
         ? uiCopy(context, "暂无睡眠记录")
-        : uiCopy(
-            context,
-            "最近一次 · {p0}",
-            parameters: [
-              DateFormat(
-                uiCopy(context, "M月d日"),
-              ).format(DateTime.parse(sleepRecordSdkDate(latest))),
-            ],
-          );
+        : DateFormat(
+            uiCopy(context, "M月d日"),
+            Localizations.localeOf(context).languageCode,
+          ).format(DateTime.parse(sleepRecordSdkDate(latest)));
     final showDuration = !_loading && !_failed && latest != null;
     final duration = showDuration
         ? Text(
@@ -735,6 +729,13 @@ class _SleepQuickCardState extends State<_SleepQuickCard> {
                             ),
                             Text(
                               caption,
+                              semanticsLabel: showDuration
+                                  ? uiCopy(
+                                      context,
+                                      "最近一次 · {p0}",
+                                      parameters: [caption],
+                                    )
+                                  : null,
                               style: const TextStyle(
                                 color: SaydianColors.muted,
                                 fontSize: 13,
@@ -1260,8 +1261,8 @@ class _GoalProgressRow extends StatelessWidget {
                       children: [
                         Text(
                           value == null ? '--' : _format(value!),
-                          style: const TextStyle(
-                            fontSize: 24,
+                          style: TextStyle(
+                            fontSize: metric == HealthMetric.steps ? 30 : 20,
                             height: 1.1,
                             fontWeight: FontWeight.w700,
                           ),
@@ -1287,9 +1288,9 @@ class _GoalProgressRow extends StatelessWidget {
   }
 }
 
-class _FeatureEntryGrid extends StatelessWidget {
+class _FeatureEntryGrid extends StatefulWidget {
   const _FeatureEntryGrid({
-    required this.commerceEnabled,
+    required this.mallVisible,
     required this.encyclopediaEnabled,
     required this.onCare,
     required this.onEncyclopedia,
@@ -1301,88 +1302,125 @@ class _FeatureEntryGrid extends StatelessWidget {
 
   final VoidCallback onCare, onEncyclopedia, onSport, onMall;
   final VoidCallback? onWeek, onAskAi;
-  final bool commerceEnabled, encyclopediaEnabled;
+  final bool mallVisible, encyclopediaEnabled;
+  @override
+  State<_FeatureEntryGrid> createState() => _FeatureEntryGridState();
+}
+
+class _FeatureEntryGridState extends State<_FeatureEntryGrid> {
+  bool expanded = false;
+
+  @override
+  void didUpdateWidget(_FeatureEntryGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!hasMore) expanded = false;
+  }
+
+  bool get hasMore =>
+      widget.onWeek != null ||
+      widget.encyclopediaEnabled ||
+      widget.onAskAi != null;
 
   @override
   Widget build(BuildContext context) {
-    final entries = [
+    final primary = [
       _FeatureEntry(
         label: context.l10n.workouts,
         icon: Icons.directions_run_rounded,
-        onTap: onSport,
+        onTap: widget.onSport,
       ),
       _FeatureEntry(
         label: context.l10n.remoteCare,
         icon: Icons.family_restroom_outlined,
-        onTap: onCare,
+        onTap: widget.onCare,
       ),
-      if (onWeek != null)
+      if (widget.mallVisible)
+        _FeatureEntry(
+          key: const Key('dashboard-shop'),
+          label: context.l10n.shop,
+          icon: Icons.shopping_bag_rounded,
+          highlighted: true,
+          onTap: widget.onMall,
+        ),
+      if (hasMore)
+        Semantics(
+          expanded: expanded,
+          child: _FeatureEntry(
+            key: const Key('dashboard-more'),
+            label: uiCopy(context, expanded ? '收起' : '更多'),
+            icon: expanded ? Icons.expand_less_rounded : Icons.more_horiz,
+            onTap: () => setState(() => expanded = !expanded),
+          ),
+        ),
+    ];
+    final secondary = [
+      if (widget.onWeek != null)
         _FeatureEntry(
           key: const Key('dashboard-my-week'),
           label: ringText(context, '我的这一周', 'My week'),
           icon: Icons.calendar_view_week_outlined,
-          onTap: onWeek!,
+          onTap: widget.onWeek!,
         ),
-      if (encyclopediaEnabled)
+      if (widget.encyclopediaEnabled)
         _FeatureEntry(
           label: context.l10n.healthLibrary,
           icon: Icons.menu_book_outlined,
-          onTap: onEncyclopedia,
+          onTap: widget.onEncyclopedia,
         ),
-      if (onAskAi != null)
+      if (widget.onAskAi != null)
         KeyedSubtree(
           key: const Key('dashboard-ai-assistant'),
           child: _FeatureEntry(
             key: const Key('dashboard-ai-ask'),
             label: context.l10n.aiAssistant,
             icon: Icons.auto_awesome_outlined,
-            onTap: onAskAi!,
+            onTap: widget.onAskAi!,
           ),
-        ),
-      if (commerceEnabled)
-        _FeatureEntry(
-          label: context.l10n.shop,
-          icon: Icons.shopping_bag_outlined,
-          onTap: onMall,
         ),
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          ringText(context, '快捷入口', 'Shortcuts'),
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 8),
-        Container(
-          key: const Key('dashboard-functions'),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(color: SaydianColors.line),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          padding: const EdgeInsets.all(8),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              const gap = 8.0;
-              final twoColumns =
-                  constraints.maxWidth >= 260 &&
-                  MediaQuery.textScalerOf(context).scale(1) <= 1.35;
-              final width = twoColumns
-                  ? (constraints.maxWidth - gap) / 2
-                  : constraints.maxWidth;
-              return Wrap(
-                spacing: gap,
-                runSpacing: 4,
-                children: [
-                  for (final entry in entries)
-                    SizedBox(width: width, child: entry),
-                ],
-              );
-            },
-          ),
-        ),
-      ],
+    return Container(
+      key: const Key('dashboard-functions'),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      padding: const EdgeInsets.all(6),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final stack =
+              box.maxWidth < 260 ||
+              MediaQuery.textScalerOf(context).scale(16) > 21;
+          Widget row(List<Widget> actions) {
+            final compact =
+                actions.length == 4 &&
+                box.maxWidth / 4 <
+                    MediaQuery.textScalerOf(context).scale(14) * 4 + 8;
+            final columns = stack
+                ? 1
+                : compact
+                ? 2
+                : actions.length;
+            return Wrap(
+              runSpacing: 4,
+              children: [
+                for (final action in actions)
+                  SizedBox(width: box.maxWidth / columns, child: action),
+              ],
+            );
+          }
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              row(primary),
+              if (expanded && secondary.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                row(secondary),
+              ],
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -1392,48 +1430,52 @@ class _FeatureEntry extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.onTap,
+    this.highlighted = false,
     super.key,
   });
 
+  final bool highlighted;
   final String label;
   final IconData icon;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(12),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 50),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 7),
-        child: Row(
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                color: SaydianColors.techBlueSoft,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, color: SaydianColors.techBlue, size: 20),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 14,
-                  height: 1.35,
-                  fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) {
+    final glyph = Icon(icon, color: SaydianColors.techBlue, size: 24);
+    final title = Text(
+      label,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: 14,
+        height: 1.35,
+        color: highlighted ? SaydianColors.techBlue : null,
+        fontWeight: highlighted ? FontWeight.w800 : FontWeight.w600,
+      ),
+    );
+    return Material(
+      color: highlighted ? SaydianColors.techBlueSoft : Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+          child: MediaQuery.textScalerOf(context).scale(16) > 21
+              ? Row(
+                  children: [
+                    glyph,
+                    const SizedBox(width: 12),
+                    Flexible(child: title),
+                  ],
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [glyph, const SizedBox(height: 5), title],
                 ),
-              ),
-            ),
-          ],
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 // Retained for device-focused layouts; intentionally hidden on the home.
@@ -1530,6 +1572,7 @@ class HealthMetricCard extends StatelessWidget {
     this.records,
     this.readOnly = false,
     this.compact = false,
+    this.paired = false,
     super.key,
   });
 
@@ -1540,6 +1583,7 @@ class HealthMetricCard extends StatelessWidget {
   final List<HealthRecord>? records;
   final bool readOnly;
   final bool compact;
+  final bool paired;
 
   @override
   Widget build(BuildContext context) {
@@ -1599,7 +1643,7 @@ class HealthMetricCard extends StatelessWidget {
         );
     return ConstrainedBox(
       key: ValueKey('health-metric-${metric.name}'),
-      constraints: BoxConstraints(minHeight: compact ? 152 : 170),
+      constraints: BoxConstraints(minHeight: compact ? 124 : 170),
       child: DecoratedBox(
         key: ValueKey('health-metric-surface-${metric.name}'),
         decoration: BoxDecoration(
@@ -1636,7 +1680,9 @@ class HealthMetricCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    height: math.max(26, textScale.scale(15) * 1.3 * 2),
+                    height: compact
+                        ? null
+                        : math.max(26, textScale.scale(15) * 1.3 * 2),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1645,8 +1691,8 @@ class HealthMetricCard extends StatelessWidget {
                         Expanded(
                           child: Text(
                             context.l10n.metricName(metric),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+                            maxLines: compact ? null : 2,
+                            overflow: compact ? null : TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 15,
                               height: 1.3,
@@ -1654,15 +1700,16 @@ class HealthMetricCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.chevron_right_rounded,
-                          color: SaydianColors.muted,
-                          size: 18,
-                        ),
+                        if (!compact)
+                          const Icon(
+                            Icons.chevron_right_rounded,
+                            color: SaydianColors.muted,
+                            size: 18,
+                          ),
                       ],
                     ),
                   ),
+                  if (paired) const Spacer(),
                   SizedBox(height: compact ? 5 : 10),
                   SizedBox(
                     height: textScale.scale(valueSize) * 1.15,
@@ -1697,46 +1744,53 @@ class HealthMetricCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  SizedBox(height: compact ? 5 : 8),
-                  SizedBox(
-                    height: textScale.scale(14) * 1.3,
-                    child: Text(
-                      statusLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 1.3,
-                        color: needsAttention
-                            ? SaydianColors.danger
-                            : SaydianColors.muted,
+                  const SizedBox(height: 8),
+                  if (!compact ||
+                      record != null && hasUnconfirmedCalorieUnit(record!))
+                    SizedBox(
+                      height: textScale.scale(14) * 1.3,
+                      child: Text(
+                        statusLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          height: 1.3,
+                          color: needsAttention
+                              ? SaydianColors.danger
+                              : SaydianColors.muted,
+                        ),
                       ),
                     ),
-                  ),
-                  SizedBox(height: compact ? 8 : 12),
-                  SizedBox(
-                    height: chartHeight,
-                    child: hasToday
-                        ? HealthMetricMiniChart(
-                            controller: controller,
-                            metric: metric,
-                            color: style.accent,
-                            showEmptyLabel: false,
-                            height: plotHeight,
-                            fitToSamples: true,
-                            records: readOnly ? records ?? const [] : records,
-                          )
-                        : null,
-                  ),
+                  if (!compact) const SizedBox(height: 12),
+                  if (!compact)
+                    SizedBox(
+                      height: chartHeight,
+                      child: hasToday
+                          ? HealthMetricMiniChart(
+                              controller: controller,
+                              metric: metric,
+                              color: style.accent,
+                              showEmptyLabel: false,
+                              height: plotHeight,
+                              fitToSamples: true,
+                              records: readOnly ? records ?? const [] : records,
+                            )
+                          : null,
+                    ),
                   SizedBox(height: compact ? 3 : 6),
                   SizedBox(
                     height: textScale.scale(14) * 1.3,
                     child: Text(
                       record == null
-                          ? ''
+                          ? (compact ? context.l10n.noData : '')
                           : DateFormat(
-                              uiCopy(context, "M月d日 HH:mm"),
-                            ).format(record!.measuredAt.toLocal()),
+                              compact && hasToday
+                                  ? 'HH:mm'
+                                  : uiCopy(context, "M月d日 HH:mm"),
+                            ).format(
+                              HealthAnalysisService.displayTime(record!),
+                            ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1907,13 +1961,11 @@ class _SectionTitle extends StatelessWidget {
     required this.title,
     required this.actionLabel,
     required this.onAction,
-    this.onEdit,
   });
 
   final String title;
   final String actionLabel;
   final VoidCallback onAction;
-  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -1921,12 +1973,6 @@ class _SectionTitle extends StatelessWidget {
     final actions = Wrap(
       alignment: WrapAlignment.end,
       children: [
-        if (onEdit != null)
-          TextButton(
-            key: const Key('edit-home-health-cards'),
-            onPressed: onEdit,
-            child: Text(uiCopy(context, "编辑")),
-          ),
         TextButton.icon(
           onPressed: onAction,
           iconAlignment: IconAlignment.end,

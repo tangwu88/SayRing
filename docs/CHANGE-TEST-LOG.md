@@ -1,5 +1,39 @@
 # 修改与测试记录索引
 
+- [2026-12-18 安卓1387正式构建与保留数据安装](SAY-RING-ANDROID-1387-INSTALL-20261218.md) — 合入体验改版并保留本地历史，正式验签/手机回执见记录。
+
+- [2026-12-18 Say Ring 1.0.21（1386）已加入 TestFlight 内部测试组](SAY-RING-TESTFLIGHT-1386-20261218.md)
+
+- [2026-12-18 Say Ring 1.0.21（1386）W8、W9、U19 系列隐藏首页睡眠概览及 W8 真机确认](SAY-RING-WATCH-HOME-1386-20261218.md)
+
+- [2026-12-17 Say Ring 1.0.21（1385）按手表能力显示睡眠概览、切换设备隔离与商城直达](SAY-RING-DEVICE-HOME-1385-20261217.md)
+
+- [2026-12-17 Say Ring 1.0.21（1384）双端与自有网页界面改版，本地构建及验收边界](SAY-RING-EXPERIENCE-20261217.md) · [逐页验收索引](SAY-RING-EXPERIENCE-COVERAGE-20261217.md)
+
+- [2026-12-15 Say Ring 1.0.20（1383）正式送审，等待审核，手动发布](SAY-RING-APPSTORE-1383-20261215.md)
+
+- [2026-12-15 iPhone 15 Pro Max 实测 R8，1382 修复压力历史，HRV 历史核对与手测问题](SAY-RING-QRING-R8-1381-20261215.md)
+
+- [2026-12-14 QRing 戒指 HRV、压力识别与健康卡片回归，双端 1381 和 iPhone 15 Pro Max 复测](SAY-RING-QRING-HRV-STRESS-1381-20261214.md)
+
+- [2026-12-14 安卓 1379 调试，商城与订单导航复测](SAY-RING-ANDROID-DEBUG-1379-20261214.md)
+
+- [2026-12-13 1380 App Store 送审与 /down2 发布日期核对](SAY-RING-APPSTORE-1380-20261213.md)
+
+- [2026-12-13 1379 我的订单卡片增加商城入口及 TestFlight 内测](SAY-RING-PROFILE-SHOP-1379-20261213.md)
+
+- [2026-12-13 1378 iPhone 连接 R22 后反复提示靠近及 TestFlight 内测](SAY-RING-R22-RECOVERY-1378-20261213.md)
+
+- [2026-12-13 1377 模拟器复测、重连与固件中断测试、TestFlight 内测](SAY-RING-AUTO-1377-20261213.md)
+
+- [2026-12-13 1377 设备重连、同步补读与商城主图实测](SAY-RING-DEVICE-AND-MALL-1377-20261213.md) · [分通道固件升级计划](SAY-RING-FIRMWARE-ROLLOUT-20261213.md) · [适配与试刷记录表](SAY-RING-FIRMWARE-MATRIX-20261213.csv)
+
+- [2026-12-13 1376 支付宝收银台跳转和原订单重试](SAY-RING-CASHIER-RECOVERY-1376-20261213.md)
+
+- [2026-12-13 1375 商城首次填地址、快速付款与中断续付](SAY-RING-FAST-CHECKOUT-1375-20261213.md)
+
+- [2026-12-13 商城选购、结算与待付款订单](SAY-RING-MALL-UX-20261213.md)
+
 - [2026-12-15 安卓1374正式构建与保留数据安装](SAY-RING-ANDROID-1374-INSTALL-20261215.md) — 按最新源码构建1.0.19，原证书验包及手机实际读回见记录。
 
 - [2026-12-14 同步最新代码到本地](SAY-RING-LOCAL-SYNC-20261214.md) — 保留本地安装历史并合入远端21提交；本次不打包、安装或发布。

@@ -147,8 +147,19 @@ class _GlobalCareDashboardState extends State<GlobalCareDashboard> {
                       onPressed: _load,
                       child: Text(uiCopy(context, "加载失败，重试")),
                     ),
-                  if (!_loading && !_failed && _records.isEmpty)
-                    Text(l.carePermissionDenied),
+                  if (!_loading && !_failed)
+                    if (_records.isEmpty)
+                      Text(l.carePermissionDenied)
+                    else if (_records.values.every(
+                      (records) => records.isEmpty,
+                    ))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          l.noHealthData,
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
                   for (final entry in _records.entries) ...[
                     HealthMetricCard(
                       controller: widget.controller,

@@ -638,6 +638,60 @@ class AppLocalizationsZh extends AppLocalizations {
   String get globalShopPricePending => '价格待确认';
 
   @override
+  String get shopPlaceAndPay => '提交并支付';
+
+  @override
+  String get shopUseAddress => '保存并使用';
+
+  @override
+  String get shopPasteAddress => '粘贴识别';
+
+  @override
+  String get shopPasteHelp => '请一起复制姓名、手机号和完整地址，或在下方填写。';
+
+  @override
+  String get shopRegion => '省 / 市 / 区县';
+
+  @override
+  String get shopRegionManual => '手动填写';
+
+  @override
+  String get shopRegionSearch => '搜索城市或区县';
+
+  @override
+  String get shopStreetHint => '街道、小区、楼栋和门牌号';
+
+  @override
+  String get shopIntlPhone => '请输入含国家区号的电话号码';
+
+  @override
+  String get shopNoMatches => '没有找到匹配的商品';
+
+  @override
+  String get shopResetFilters => '清空筛选';
+
+  @override
+  String get shopSoldOut => '暂时缺货';
+
+  @override
+  String get shopDecrease => '减少数量';
+
+  @override
+  String get shopIncrease => '增加数量';
+
+  @override
+  String get shopContinuePayment => '继续付款';
+
+  @override
+  String get shopInvalidPoints => '请输入非负金额，最多两位小数';
+
+  @override
+  String get shopSubtotal => '商品小计';
+
+  @override
+  String get shopOptions => '优惠券、积分与留言';
+
+  @override
   String get globalShopLoadMore => '加载更多';
 
   @override
@@ -2722,6 +2776,60 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get globalShopPricePending => '价格待确认';
 
   @override
+  String get shopPlaceAndPay => '提交并支付';
+
+  @override
+  String get shopUseAddress => '保存并使用';
+
+  @override
+  String get shopPasteAddress => '粘贴识别';
+
+  @override
+  String get shopPasteHelp => '请一起复制姓名、手机号和完整地址，或在下方填写。';
+
+  @override
+  String get shopRegion => '省 / 市 / 区县';
+
+  @override
+  String get shopRegionManual => '手动填写';
+
+  @override
+  String get shopRegionSearch => '搜索城市或区县';
+
+  @override
+  String get shopStreetHint => '街道、小区、楼栋和门牌号';
+
+  @override
+  String get shopIntlPhone => '请输入含国家区号的电话号码';
+
+  @override
+  String get shopNoMatches => '没有找到匹配的商品';
+
+  @override
+  String get shopResetFilters => '清空筛选';
+
+  @override
+  String get shopSoldOut => '暂时缺货';
+
+  @override
+  String get shopDecrease => '减少数量';
+
+  @override
+  String get shopIncrease => '增加数量';
+
+  @override
+  String get shopContinuePayment => '继续付款';
+
+  @override
+  String get shopInvalidPoints => '请输入非负金额，最多两位小数';
+
+  @override
+  String get shopSubtotal => '商品小计';
+
+  @override
+  String get shopOptions => '优惠券、积分与留言';
+
+  @override
   String get globalShopLoadMore => '加载更多';
 
   @override
@@ -4804,6 +4912,60 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get globalShopPricePending => '價格待確認';
+
+  @override
+  String get shopPlaceAndPay => '提交並付款';
+
+  @override
+  String get shopUseAddress => '儲存並使用';
+
+  @override
+  String get shopPasteAddress => '貼上辨識';
+
+  @override
+  String get shopPasteHelp => '請一起複製姓名、手機號碼和完整地址，或在下方填寫。';
+
+  @override
+  String get shopRegion => '省 / 市 / 區縣';
+
+  @override
+  String get shopRegionManual => '手動填寫';
+
+  @override
+  String get shopRegionSearch => '搜尋城市或區縣';
+
+  @override
+  String get shopStreetHint => '街道、社區、樓棟和門牌號';
+
+  @override
+  String get shopIntlPhone => '請輸入含國碼的電話號碼';
+
+  @override
+  String get shopNoMatches => '找不到符合的商品';
+
+  @override
+  String get shopResetFilters => '清除篩選';
+
+  @override
+  String get shopSoldOut => '暫時缺貨';
+
+  @override
+  String get shopDecrease => '減少數量';
+
+  @override
+  String get shopIncrease => '增加數量';
+
+  @override
+  String get shopContinuePayment => '繼續付款';
+
+  @override
+  String get shopInvalidPoints => '請輸入非負金額，最多兩位小數';
+
+  @override
+  String get shopSubtotal => '商品小計';
+
+  @override
+  String get shopOptions => '優惠券、積分與留言';
 
   @override
   String get globalShopLoadMore => '載入更多';

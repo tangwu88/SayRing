@@ -1,11 +1,12 @@
 // Opt-in visual reference capture. Renders unchanged production Flutter pages
-// with empty, offline fixtures; never connects to an account, watch or payment.
+// with synthetic, offline fixtures; never connects to an account, watch or payment.
 import 'dart:io';
 import 'dart:convert';
 import 'dart:ui' as ui;
 import '../health_reminder_layout_test.dart' show LayoutController;
 import 'cycle_diary_fixture.dart' as cycle_fixture;
 import 'package:saydian_app/domain/cycle_tracking.dart';
+import 'package:saydian_app/l10n/global_locale_controller.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -13,9 +14,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saydian_app/domain/models.dart';
+import 'package:saydian_app/domain/read_only_health_features.dart';
+import 'package:saydian_app/domain/wellness_release_policy.dart';
 import 'package:saydian_app/domain/feature_models.dart';
 import 'package:saydian_app/services/api_client.dart';
 import 'package:saydian_app/services/app_controller.dart';
+import 'package:saydian_app/services/app_payment_bridge.dart';
 import 'package:saydian_app/services/local_health_store.dart';
 import 'package:saydian_app/services/secure_vault.dart';
 import 'package:saydian_app/services/wearable_bridge.dart';
@@ -72,7 +76,21 @@ void main() {
         HttpOverrides.global = null;
         addTearDown(() => HttpOverrides.global = previous);
       }
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      const locale = String.fromEnvironment(
+        'REFERENCE_LANGUAGE',
+        defaultValue: 'zh',
+      );
+      // Match the application host for units formatted outside a widget.
+      tester.binding.platformDispatcher.localeTestValue = const Locale(locale);
+      addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+      await GlobalLocaleController.instance.load();
+      const platform = String.fromEnvironment(
+        'REFERENCE_PLATFORM',
+        defaultValue: 'iOS',
+      );
+      debugDefaultTargetPlatformOverride = TargetPlatform.values.byName(
+        platform,
+      );
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       await tester.runAsync(() async {
         // System font is loaded for this local capture, not copied into the repo.
@@ -150,7 +168,7 @@ void main() {
               refreshToken: '',
               expiresAt: DateTime(2030),
               memberId: 'visual-fixture',
-              displayName: 'Say Ring 用户',
+              displayName: locale == 'zh' ? 'Say Ring 用户' : 'Say Ring user',
             );
       addTearDown(controller.dispose);
       final auth = AppController(
@@ -169,15 +187,172 @@ void main() {
         metric: metric,
         values: values,
         unit: unit,
-        measuredAt: DateTime(2026, 9, 6, 9),
+        measuredAt: DateTime.now().subtract(const Duration(minutes: 3)),
         timezone: '+08:00',
-        deviceId: 'layout',
+        deviceId: 'qring:sample',
         firmwareVersion: '',
         quality: 'example',
+        sourceVendor: 'qring',
         source: MeasurementSource.wearable,
-        rawVersion: 1,
+        rawVersion: 3,
       );
+      final samples = MemoryHealthStore();
+      final paired =
+          AppController(
+              MemorySessionVault(),
+              _OfflineLoginApi(),
+              samples,
+              _OfflineWatch(),
+              commerceEnabled: true,
+              wellnessOnly: platform == 'iOS',
+              healthReadPolicy: platform == 'iOS'
+                  ? WellnessReleasePolicy(
+                      enabled: true,
+                      readOnlyFeatures: ReadOnlyHealthFeatures()
+                        ..replace({
+                          HealthMetric.heartRate,
+                          HealthMetric.bloodOxygen,
+                          HealthMetric.hrv,
+                          HealthMetric.stress,
+                        }, const Duration(minutes: 5)),
+                    )
+                  : null,
+              paymentBridge: _SampleHost(),
+            )
+            ..isBooting = false
+            ..session = controller.session
+            ..connectedDevice = DeviceInfo(
+              id: 'qring:sample',
+              name: 'SD_RING_R21',
+              lastSyncAt: DateTime.now(),
+              batteryPercent: 76,
+            )
+            ..deviceCapabilityState = DeviceCapabilityState.ready
+            ..capabilities = const DeviceCapabilities(
+              metrics: {
+                HealthMetric.heartRate,
+                HealthMetric.hrv,
+                HealthMetric.stress,
+                HealthMetric.bloodOxygen,
+                HealthMetric.steps,
+                HealthMetric.sleep,
+                HealthMetric.distance,
+              },
+              features: _sampleFeatures,
+              integratedFeatures: _sampleFeatures,
+            )
+            ..healthRecords = [
+              example(HealthMetric.steps, {
+                'value': 6280,
+              }, HealthMetric.steps.defaultUnit),
+              example(HealthMetric.distance, {'value': 4.32}, 'km'),
+              example(HealthMetric.sleep, {
+                'value': 7.5,
+                'durationMinutes': 450,
+              }, 'h'),
+              example(HealthMetric.heartRate, {'value': 72}, 'bpm'),
+              example(HealthMetric.hrv, {'value': 46}, 'ms'),
+              example(HealthMetric.bloodOxygen, {'value': 97}, '%'),
+              example(HealthMetric.stress, {'value': 31}, ''),
+            ];
+      for (final step in const [
+        DeviceConnectionState.scanning,
+        DeviceConnectionState.connecting,
+        DeviceConnectionState.authenticating,
+        DeviceConnectionState.syncing,
+        DeviceConnectionState.ready,
+      ]) {
+        paired.deviceMachine.transition(step);
+      }
+      addTearDown(paired.dispose);
+      await samples.upsert(paired.healthRecords);
+      await paired.refreshRingCapabilities();
+      Future<Widget> watchHome(DeviceInfo watch, {required bool sleep}) async {
+        final store = MemoryHealthStore();
+        await store.initialize();
+        final metrics = {
+          HealthMetric.steps,
+          HealthMetric.distance,
+          if (sleep) HealthMetric.sleep,
+        };
+        final records = paired.healthRecords
+            .where((record) => metrics.contains(record.metric))
+            .map(
+              (record) => record.copyWith(
+                deviceId: watch.id,
+                sourceVendor: watch.sdkSource.name,
+              ),
+            )
+            .toList();
+        await store.upsert(records);
+        final app =
+            AppController(
+                MemorySessionVault(),
+                _OfflineLoginApi(),
+                store,
+                _OfflineWatch(),
+                commerceEnabled: true,
+                wellnessOnly: platform == 'iOS',
+                paymentBridge: _SampleHost(),
+              )
+              ..isBooting = false
+              ..session = controller.session
+              ..connectedDevice = watch
+              ..deviceCapabilityState = DeviceCapabilityState.ready
+              ..capabilities = DeviceCapabilities(
+                metrics: metrics,
+                manualMetrics: const {},
+              )
+              ..healthRecords = records;
+        addTearDown(app.dispose);
+        await app.refreshRingCapabilities();
+        return AppShell(controller: app);
+      }
+
       final pages = <String, Widget>{
+        'ring-home': AppShell(controller: paired),
+        'w8-home': await watchHome(
+          const DeviceInfo(id: 'yucheng:sample', name: 'W8 Ultra-R'),
+          sleep: true,
+        ),
+        'w9-home': await watchHome(
+          const DeviceInfo(id: 'veepoo:sample', name: 'W9S'),
+          sleep: true,
+        ),
+        'u19-home': await watchHome(
+          const DeviceInfo(id: 'urion:sample', name: 'U19S'),
+          sleep: true,
+        ),
+        'watch-activity-home': await watchHome(
+          const DeviceInfo(id: 'yucheng:limited', name: 'W8'),
+          sleep: false,
+        ),
+        'ring-data': AllHealthDataPage(controller: paired),
+        'ring-editor': HomeHealthCardsPage(controller: paired),
+        'ring-device': Scaffold(body: DevicePage(controller: paired)),
+        'ring-profile': Scaffold(body: SettingsPage(controller: paired)),
+        'ring-product': GlobalShopProductPage(
+          controller: paired,
+          productId: 'sample',
+        ),
+        'ring-cart': GlobalShopCartPage(controller: paired),
+        'ring-orders': GlobalShopOrdersPage(
+          controller: paired,
+          openProduct: (_, _) {},
+        ),
+        'ring-checkout': GlobalShopCheckoutPage(
+          controller: paired,
+          items: const [
+            {
+              'skuId': 'variant',
+              'quantity': 1,
+              'product': {'id': 'sample', 'name': 'W8 Ultra-R'},
+              'sku': _sampleSku,
+            },
+          ],
+          capabilities: GlobalCommerceCapabilities.fromJson(_sampleMarket),
+        ),
+        'ring-addresses': GlobalShopAddressesPage(controller: paired),
         'home': Scaffold(body: DashboardPage(controller: controller)),
         'devices': Scaffold(body: DevicePage(controller: controller)),
         'my': Scaffold(body: SettingsPage(controller: controller)),
@@ -527,8 +702,12 @@ void main() {
         (call) async => call.method == 'requestPermissions' ? <int, int>{} : 0,
       );
       final layoutFailures = <String>[];
+      var rendered = 0;
       for (final page in pages.entries) {
         if (pageFilter.isNotEmpty && page.key != pageFilter) continue;
+        // Nested action labels below are the Chinese reference path.
+        if (locale != 'zh' && nestedActions.containsKey(page.key)) continue;
+        rendered++;
         final previousDevice = controller.connectedDevice;
         final previousFeatures = controller.capabilities;
         if (page.key == 'watchfaces') {
@@ -550,7 +729,7 @@ void main() {
             key: key,
             child: MaterialApp(
               debugShowCheckedModeBanner: false,
-              locale: const Locale('zh'),
+              locale: const Locale(locale),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
               builder: (context, child) => MediaQuery(
@@ -578,7 +757,8 @@ void main() {
           ),
         );
         await tester.pump();
-        if (page.key == 'address-edit' ||
+        if (page.value is AppShell ||
+            page.key == 'address-edit' ||
             (page.key == 'shop-product' && publicImages)) {
           await tester.runAsync(
             () => Future<void>.delayed(
@@ -679,6 +859,10 @@ void main() {
         null,
       );
       debugDefaultTargetPlatformOverride = null;
+      debugPrint(
+        'Reference pages: $rendered, $locale, $platform, width=$width, scale=$fontScale',
+      );
+      expect(rendered, greaterThan(0));
       expect(layoutFailures, isEmpty, reason: layoutFailures.join('\n'));
     },
     timeout: const Timeout(Duration(minutes: 4)),
@@ -900,7 +1084,110 @@ class _OfflineApi extends Fake
   Future<List<Map<String, Object?>>> getAddresses() async => [];
 }
 
-class _OfflineLoginApi extends _OfflineApi implements GlobalAccountApi {
+const _sampleFeatures = {
+  DeviceFeature.camera,
+  DeviceFeature.findWatch,
+  DeviceFeature.healthMonitoring,
+  DeviceFeature.healthReminders,
+  DeviceFeature.alarms,
+};
+const _sampleMarket = <String, Object?>{
+  'checkout': {
+    'enabled': true,
+    'countryCodes': ['CN'],
+    'currency': 'CNY',
+    'currencyExponent': 2,
+  },
+  'maintenance': {'readOnly': false},
+  'payments': [
+    {
+      'channel': 'alipay_app',
+      'enabled': true,
+      'environments': ['android', 'ios'],
+    },
+  ],
+};
+const _sampleSku = {
+  'id': 'variant',
+  'enabled': true,
+  'stock': 25,
+  'salePriceCents': 149800,
+  'specification': 'Black',
+};
+const _sampleAddress = {
+  'id': 'sample',
+  'isDefault': true,
+  'countryCode': 'CN',
+  'name': 'Sample',
+  'mobile': '00000000000',
+  'province': '上海市',
+  'city': '上海市',
+  'district': '浦东新区',
+  'detail': '示例路 1 号',
+};
+
+class _SampleHost extends Fake implements AppPaymentBridge, ShopPaymentHost {
+  @override
+  Future<bool> canStartShopPayment(String channel) async =>
+      channel == 'alipay_app';
+}
+
+class _OfflineLoginApi extends _OfflineApi
+    implements GlobalAccountApi, GlobalShopPaymentApi, RingExperienceApi {
+  @override
+  Future<Map<String, Object?>> readRingCapabilities() async => {
+    'sharing': true,
+  };
+  @override
+  Future<Map<String, Object?>> getGlobalCommerceCapabilities() async =>
+      _sampleMarket;
+  @override
+  Future<Map<String, Object?>> getGlobalShopProduct(String id) async => {
+    'id': id,
+    'name': 'W8 Ultra-R',
+    'status': 'PUBLISHED',
+    'skus': [
+      _sampleSku,
+      {..._sampleSku, 'id': 'second', 'specification': 'Beige'},
+    ],
+  };
+  @override
+  Future<Map<String, Object?>> getGlobalShopCart() async => {
+    'items': [
+      {
+        'id': 'line',
+        'skuId': 'variant',
+        'quantity': 1,
+        'selected': true,
+        'available': true,
+        'sku': {
+          ..._sampleSku,
+          'product': {'id': 'sample', 'name': 'W8 Ultra-R'},
+        },
+      },
+    ],
+  };
+  @override
+  Future<List<Map<String, Object?>>> getGlobalShopAddresses() async => [
+    _sampleAddress,
+  ];
+  @override
+  Future<Map<String, Object?>> previewGlobalShopOrder({
+    required String addressId,
+    required List<Map<String, Object?>> items,
+    String? couponClaimId,
+    int pointCents = 0,
+    String buyerRemark = '',
+  }) async => {
+    'address': _sampleAddress,
+    'quote': {
+      'currency': 'CNY',
+      'currencyExponent': 2,
+      'subtotalCents': 149800,
+      'payableCents': 149800,
+      'fingerprint': 'q1:${'a' * 64}',
+    },
+  };
   @override
   Future<GlobalAuthCapabilities> getAuthCapabilities() async =>
       const GlobalAuthCapabilities(

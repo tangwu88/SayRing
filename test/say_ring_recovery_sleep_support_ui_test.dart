@@ -212,6 +212,12 @@ class _UiController extends Fake implements AppController {
   DeviceInfo? get rememberedDevice => boundRing;
 
   @override
+  DateTime? get lastDeviceReadAt => connectedDevice?.lastSyncAt;
+
+  @override
+  String ringExperienceOwner = 'test-session';
+
+  @override
   bool get isWearableRecovering => true;
 
   @override

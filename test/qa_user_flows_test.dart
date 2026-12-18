@@ -1,3 +1,4 @@
+import 'support/home_actions.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -98,6 +99,8 @@ void main() {
     addTearDown(controller.dispose);
     await _pumpPhone(tester, controller);
 
+    await tester.ensureVisible(find.text('赛电商城'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('赛电商城'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('shop-page')), findsOneWidget);
@@ -167,6 +170,8 @@ void main() {
     );
     await _pumpPhone(tester, controller);
 
+    await tester.ensureVisible(find.text('赛电商城'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('赛电商城'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('购物车'));
@@ -1868,6 +1873,62 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'profile orders keeps three equal shortcuts and separate shop and all actions',
+    (tester) async {
+      final controller = _authenticatedController();
+      addTearDown(controller.dispose);
+      await _pumpPhone(tester, controller);
+      await tester.tap(find.text('我的'));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const Key('profile-orders-card'));
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      Finder entry(String label) =>
+          find.descendant(of: card, matching: find.text(label));
+      expect(entry('售后'), findsNothing);
+      final centers = [
+        '待支付',
+        '待发货',
+        '待收货',
+      ].map((label) => tester.getCenter(entry(label))).toList();
+      expect(centers[1].dx, closeTo(tester.getCenter(card).dx, 1));
+      expect(centers[0].dy, centers[2].dy);
+      expect(
+        centers[1].dx - centers[0].dx,
+        closeTo(centers[2].dx - centers[1].dx, 1),
+      );
+      for (final (label, status) in [
+        ('全部', null),
+        ('待支付', 0),
+        ('待发货', 1),
+        ('待收货', 2),
+      ]) {
+        await tester.tap(entry(label));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<OrdersPage>(find.byType(OrdersPage)).initialStatus,
+          status,
+        );
+        expect(find.text('售后'), findsOneWidget);
+        await _popRoute(tester);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(
+        find.descendant(
+          of: card,
+          matching: find.byIcon(Icons.shopping_bag_outlined),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('shop-page')), findsOneWidget);
+      expect(find.text('QA 智能手表'), findsOneWidget);
+      await tester.tap(find.byTooltip('我的订单'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('QA-ORDER-100'), findsOneWidget);
+    },
+  );
+
   testWidgets('AI, my-page entries, orders and logout remain navigable', (
     tester,
   ) async {
@@ -1879,6 +1940,7 @@ void main() {
     addTearDown(controller.dispose);
     await _pumpPhone(tester, controller);
 
+    await expandHomeActions(tester);
     final aiEntry = find.byKey(const Key('dashboard-ai-ask'));
     await tester.ensureVisible(aiEntry);
     await tester.tap(aiEntry);

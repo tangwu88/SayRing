@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 
 abstract final class SaydianColors {
-  static const ink = Color(0xFF1E2933);
-  static const muted = Color(0xFF687181);
-  static const canvas = Color(0xFFF7F7F5);
-  static const line = Color(0xFFE8EBF0);
+  static const ink = Color(0xFF162D31);
+  static const muted = Color(0xFF586D71);
+  static const canvas = Color(0xFFF3F7F6);
+  static const line = Color(0xFFE0EAE7);
   static const outline = Color(0xFF98A2B3);
   static const activity = Color(0xFF298D81);
   static const sleep = Color(0xFF727EA8);
   static const midnight = Color(0xFF21363D);
   static const energy = Color(0xFFC5793B);
-  static const techBlue = Color(0xFF285C68);
-  static const techBlueSoft = Color(0xFFE8F1F1);
+  static const techBlue = Color(0xFF126A64);
+  static const techBlueSoft = Color(0xFFDBEFEB);
   static const techIndigo = Color(0xFF4F5FE7);
   static const techIndigoSoft = Color(0xFFEBEDFF);
   static const techCyan = Color(0xFF149FB3);
@@ -54,7 +54,7 @@ ThemeData buildSaydianTheme() {
     primary: SaydianColors.techBlue,
     onPrimary: Colors.white,
     primaryContainer: SaydianColors.techBlueSoft,
-    onPrimaryContainer: Color(0xFF173A82),
+    onPrimaryContainer: Color(0xFF0A4844),
     secondary: SaydianColors.techViolet,
     onSecondary: Colors.white,
     secondaryContainer: SaydianColors.techVioletSoft,
@@ -150,7 +150,7 @@ ThemeData buildSaydianTheme() {
       color: Colors.white,
       shape: RoundedRectangleBorder(
         side: const BorderSide(color: SaydianColors.line),
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(20),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -194,7 +194,7 @@ ThemeData buildSaydianTheme() {
         minimumSize: const Size(0, 52),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
         foregroundColor: SaydianColors.techBlue,
-        side: const BorderSide(color: Color(0xFFB8CCED)),
+        side: const BorderSide(color: Color(0xFFABCCC7)),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
@@ -237,7 +237,7 @@ ThemeData buildSaydianTheme() {
       space: 1,
     ),
     navigationBarTheme: NavigationBarThemeData(
-      height: 78,
+      height: 72,
       backgroundColor: Colors.white,
       elevation: 0,
       indicatorColor: SaydianColors.techBlueSoft,
@@ -249,7 +249,7 @@ ThemeData buildSaydianTheme() {
           color: states.contains(WidgetState.selected)
               ? SaydianColors.techBlue
               : SaydianColors.muted,
-          size: states.contains(WidgetState.selected) ? 29 : 27,
+          size: states.contains(WidgetState.selected) ? 27 : 26,
         ),
       ),
       labelTextStyle: WidgetStateProperty.resolveWith(
@@ -310,14 +310,14 @@ ThemeData buildSaydianTheme() {
 }
 
 const saydianSoftGradient = LinearGradient(
-  colors: [Color(0xFFF2F6FF), SaydianColors.canvas, SaydianColors.techCyanSoft],
+  colors: [Color(0xFFEAF5F2), SaydianColors.canvas, SaydianColors.techCyanSoft],
   stops: [0, 0.5, 1],
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
 );
 
 const saydianPanelGradient = LinearGradient(
-  colors: [Colors.white, Color(0xFFF0F6FF)],
+  colors: [Colors.white, Color(0xFFF1F8F7)],
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
 );

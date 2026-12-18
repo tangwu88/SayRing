@@ -722,6 +722,62 @@ class AppLocalizationsDe extends AppLocalizations {
   String get globalShopPricePending => 'Preis noch nicht bestätigt';
 
   @override
+  String get shopPlaceAndPay => 'Kostenpflichtig bestellen';
+
+  @override
+  String get shopUseAddress => 'Speichern und verwenden';
+
+  @override
+  String get shopPasteAddress => 'Adresse einfügen';
+
+  @override
+  String get shopPasteHelp =>
+      'Kopieren Sie Name, Mobilnummer und vollständige Adresse zusammen oder geben Sie sie unten ein.';
+
+  @override
+  String get shopRegion => 'Provinz / Stadt / Bezirk';
+
+  @override
+  String get shopRegionManual => 'Manuell eingeben';
+
+  @override
+  String get shopRegionSearch => 'Stadt oder Bezirk suchen';
+
+  @override
+  String get shopStreetHint => 'Straße, Haus- und Wohnungsnummer';
+
+  @override
+  String get shopIntlPhone => 'Nummer mit Landesvorwahl eingeben';
+
+  @override
+  String get shopNoMatches => 'Keine passenden Produkte';
+
+  @override
+  String get shopResetFilters => 'Filter löschen';
+
+  @override
+  String get shopSoldOut => 'Ausverkauft';
+
+  @override
+  String get shopDecrease => 'Menge verringern';
+
+  @override
+  String get shopIncrease => 'Menge erhöhen';
+
+  @override
+  String get shopContinuePayment => 'Weiter zur Zahlung';
+
+  @override
+  String get shopInvalidPoints =>
+      'Gib einen nicht negativen Betrag mit bis zu zwei Nachkommastellen ein.';
+
+  @override
+  String get shopSubtotal => 'Zwischensumme';
+
+  @override
+  String get shopOptions => 'Gutscheine, Punkte und Notiz';
+
+  @override
   String get globalShopLoadMore => 'Mehr laden';
 
   @override

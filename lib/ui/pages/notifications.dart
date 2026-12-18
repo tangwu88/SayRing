@@ -31,13 +31,25 @@ class _NotificationsPageState extends State<NotificationsPage> {
     unawaited(widget.controller.refreshNotifications());
   }
 
+  bool _opening = false;
+
   Future<void> _openItem(Map<String, Object?> item) async {
-    final owner = widget.controller.homeHealthCardOwner;
-    final eventId = '${item['event_id'] ?? ''}'.trim();
+    if (_opening) return;
+    _opening = true;
+    try {
+      await _routeItem(item);
+    } finally {
+      _opening = false;
+    }
+  }
+
+  Future<void> _routeItem(Map<String, Object?> item) async {
+    final owner = widget.controller.ringExperienceOwner;
+    final eventId = '${item['event_id'] ?? item['eventId'] ?? ''}'.trim();
     if (eventId.isNotEmpty) {
       await widget.controller.markNotificationEventRead(eventId);
     }
-    if (!mounted || owner != widget.controller.homeHealthCardOwner) return;
+    if (!mounted || owner != widget.controller.ringExperienceOwner) return;
     final support = supportConversationFromLink(
       item['deepLink'] ?? item['deep_link'],
     );
@@ -156,7 +168,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
               })
               .toList(growable: false);
           final healthEventIds = healthWarnings
-              .map((item) => '${item['event_id'] ?? ''}')
+              .map((item) => '${item['event_id'] ?? item['eventId'] ?? ''}')
               .toSet();
           final localEvents = widget.controller.notificationInboxEvents
               .where((event) => !healthEventIds.contains(event.eventId))
@@ -201,7 +213,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
               .toList(growable: false);
           final localEventIds = <String>{
             ...healthEventIds,
-            ...localEvents.map((item) => '${item['event_id'] ?? ''}'),
+            ...localEvents.map(
+              (item) => '${item['event_id'] ?? item['eventId'] ?? ''}',
+            ),
           };
           final remoteNotifications = widget.controller.notifications
               .where(
@@ -273,7 +287,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                             final isHealthWarning =
                                 item['kind'] == 'health_warning';
                             final isShareReply = isRingShareNotice(
-                              '${item['event_id'] ?? ''}',
+                              '${item['event_id'] ?? item['eventId'] ?? ''}',
                             );
                             final unread = item['is_read'] == false;
                             return Card(
@@ -328,24 +342,36 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                       ),
                                   ],
                                 ),
-                                subtitle: Text(
-                                  [
-                                        isShareReply
-                                            ? ringText(
-                                                context,
-                                                '点击查看好友回应',
-                                                'Tap to see the reply',
-                                              )
-                                            : _notificationPreview(item),
-                                        notificationDisplayTime(
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      isShareReply
+                                          ? ringText(
+                                              context,
+                                              '点击查看好友回应',
+                                              'Tap to see the reply',
+                                            )
+                                          : _notificationPreview(item),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    if (notificationDisplayTime(
                                           item['created_at'] ??
                                               item['createdAt'],
+                                        )
+                                        case final String stamp
+                                        when stamp.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 4),
+                                        child: Text(
+                                          stamp,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
                                         ),
-                                      ]
-                                      .where((value) => value.trim().isNotEmpty)
-                                      .join('\n'),
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
+                                      ),
+                                  ],
                                 ),
                                 trailing: const Icon(
                                   Icons.chevron_right_rounded,

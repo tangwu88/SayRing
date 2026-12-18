@@ -727,6 +727,62 @@ class AppLocalizationsFr extends AppLocalizations {
   String get globalShopPricePending => 'Prix à confirmer';
 
   @override
+  String get shopPlaceAndPay => 'Commander et payer';
+
+  @override
+  String get shopUseAddress => 'Enregistrer et utiliser';
+
+  @override
+  String get shopPasteAddress => 'Coller l’adresse';
+
+  @override
+  String get shopPasteHelp =>
+      'Copiez le nom, le numéro de portable et l’adresse complète ensemble ou saisissez-les ci-dessous.';
+
+  @override
+  String get shopRegion => 'Province / ville / district';
+
+  @override
+  String get shopRegionManual => 'Saisie manuelle';
+
+  @override
+  String get shopRegionSearch => 'Rechercher une ville ou un district';
+
+  @override
+  String get shopStreetHint => 'Rue, immeuble et appartement';
+
+  @override
+  String get shopIntlPhone => 'Saisissez le numéro avec l’indicatif du pays';
+
+  @override
+  String get shopNoMatches => 'Aucun produit correspondant';
+
+  @override
+  String get shopResetFilters => 'Effacer les filtres';
+
+  @override
+  String get shopSoldOut => 'Épuisé';
+
+  @override
+  String get shopDecrease => 'Diminuer la quantité';
+
+  @override
+  String get shopIncrease => 'Augmenter la quantité';
+
+  @override
+  String get shopContinuePayment => 'Poursuivre le paiement';
+
+  @override
+  String get shopInvalidPoints =>
+      'Saisissez un montant positif ou nul avec deux décimales au maximum.';
+
+  @override
+  String get shopSubtotal => 'Sous-total';
+
+  @override
+  String get shopOptions => 'Coupons, points et message';
+
+  @override
   String get globalShopLoadMore => 'Afficher plus';
 
   @override

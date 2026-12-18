@@ -18,6 +18,8 @@ static void check(BOOL value) { checked++; if (!value) { fputs("History assertio
 - (void)finishTimedOutHealthSyncForGeneration:(NSUInteger)generation;
 @end
 @implementation HistoryBridge
+// Here the flags are already present. The switch-discovery fixture covers missing flags.
+- (void)syncTrends { [self syncDay:0 phase:4]; }
 - (void)syncDay:(NSInteger)day phase:(NSInteger)phase {
  if (day >= 7) { if (phase == 0) [self syncDay:0 phase:2]; return; }
  [self.schedule addObject:@[@(day),@(phase)]];

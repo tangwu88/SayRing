@@ -30,36 +30,255 @@ String globalShopMoney(
       exponent > 4) {
     return context.l10n.globalShopPricePending;
   }
+  final locale = Localizations.localeOf(context);
   return NumberFormat.currency(
-    locale: Localizations.localeOf(context).toLanguageTag(),
+    locale: locale.toLanguageTag(),
     name: currency,
-    symbol: currency,
+    symbol: currency == 'CNY' && locale.languageCode == 'zh' ? '¥' : currency,
     decimalDigits: exponent,
   ).format(amount / math.pow(10, exponent));
 }
 
+/// Keep the number inside the same tap target group on small screens.
+class ShopQuantity extends StatelessWidget {
+  const ShopQuantity({
+    super.key,
+    required this.quantity,
+    this.decrease,
+    this.increase,
+  });
+  final int quantity;
+  final VoidCallback? decrease;
+  final VoidCallback? increase;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: SaydianColors.canvas,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: SaydianColors.line),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: context.l10n.shopDecrease,
+          onPressed: decrease,
+          icon: const Icon(Icons.remove, size: 19),
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 28),
+          child: Text(
+            '$quantity',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleSmall,
+            semanticsLabel: '${context.l10n.quantity} $quantity',
+          ),
+        ),
+        IconButton(
+          tooltip: context.l10n.shopIncrease,
+          onPressed: increase,
+          icon: const Icon(Icons.add, size: 19),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The cart shows an estimate. Only checkout may show the server's amount due.
+class ShopActionBar extends StatelessWidget {
+  const ShopActionBar({required this.action, this.summary, super.key});
+  final Widget action;
+  final Widget? summary;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      border: Border(top: BorderSide(color: SaydianColors.line)),
+    ),
+    child: SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (summary == null) {
+              return SizedBox(width: double.infinity, child: action);
+            }
+            final stacked =
+                constraints.maxWidth < 320 ||
+                MediaQuery.textScalerOf(context).scale(16) > 21;
+            if (stacked) {
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [summary!, const SizedBox(height: 8), action],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: summary!),
+                const SizedBox(width: 10),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: 108,
+                    maxWidth: constraints.maxWidth * .46,
+                  ),
+                  child: action,
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
+}
+
+class ShopAmount extends StatelessWidget {
+  const ShopAmount({required this.label, required this.value, super.key});
+  final String label;
+  final String value;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    liveRegion: true,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w800,
+            color: SaydianColors.techBlue,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class ShopFilter extends StatelessWidget {
+  const ShopFilter({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => ChoiceChip(
+    label: Text(label),
+    showCheckmark: false,
+    labelStyle: TextStyle(
+      fontWeight: FontWeight.w600,
+      color: selected ? Colors.white : SaydianColors.ink,
+    ),
+    backgroundColor: Colors.white,
+    selectedColor: SaydianColors.techBlue,
+    shape: const StadiumBorder(),
+    side: BorderSide(
+      color: selected ? SaydianColors.techBlue : SaydianColors.line,
+    ),
+    selected: selected,
+    onSelected: (_) => onTap(),
+  );
+}
+
 class GlobalShopImage extends StatelessWidget {
-  const GlobalShopImage(this.url, {this.fit = BoxFit.contain, super.key});
+  const GlobalShopImage(
+    this.url, {
+    this.fit = BoxFit.contain,
+    this.pixels = 160,
+    this.fallback = '',
+    this.reserveSpace = false,
+    super.key,
+  });
 
   final String url;
   final BoxFit fit;
+  // null requests the original for pinch-to-zoom.
+  final int? pixels;
+  final String fallback;
+  final bool reserveSpace;
+
+  static String? cachedPreview(String source, int? pixels) {
+    final cache = PaintingBinding.instance.imageCache;
+    for (final size in const [960, 480, 160]) {
+      if (pixels != null && size >= pixels) continue;
+      final url = GlobalEnvironment.shopImageVariant(source, size);
+      if (url == null) return null;
+      final key = SafeNetworkImageProvider(url);
+      if (cache.containsKey(key)) return url;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final source = GlobalEnvironment.media(url);
-    if (source.isEmpty) {
-      return const ColoredBox(
-        color: Color(0xFFF4F5F6),
-        child: Center(child: Icon(Icons.image_not_supported_outlined)),
+    Widget missing() => fallback.isNotEmpty && fallback != url
+        ? GlobalShopImage(fallback, fit: fit, pixels: pixels)
+        : const ColoredBox(
+            color: Color(0xFFF4F5F6),
+            child: Center(child: Icon(Icons.image_not_supported_outlined)),
+          );
+    if (source.isEmpty) return missing();
+    final width = pixels;
+    // The selected SKU chip often uses the same photo as the list tile.
+    // Reuse its decoded image, but never start a second size for this chip.
+    if (width == 160) {
+      final tile = GlobalEnvironment.shopImageVariant(source, 480);
+      if (tile != null &&
+          PaintingBinding.instance.imageCache
+              .statusForKey(SafeNetworkImageProvider(tile))
+              .keepAlive) {
+        return SafeNetworkImage(
+          tile,
+          fit: fit,
+          errorBuilder: (_, _, _) => missing(),
+        );
+      }
+    }
+    final variant = width == null
+        ? null
+        : GlobalEnvironment.shopImageVariant(source, width);
+    // Reserve height only while a long description is loading. A zero-height
+    // image makes ListView start every download down the page on the first frame.
+    Widget pending(Widget child) => reserveSpace
+        ? const AspectRatio(
+            aspectRatio: 1,
+            child: ColoredBox(color: Color(0xFFF4F5F6)),
+          )
+        : child;
+    Widget frame(BuildContext context, Widget child, int? index, bool sync) {
+      if (index != null) return child;
+      final preview = cachedPreview(source, width);
+      if (preview == null) return pending(child);
+      return SafeNetworkImage(
+        preview,
+        fit: fit,
+        errorBuilder: (_, _, _) => pending(child),
       );
     }
-    return SafeNetworkImage(
+
+    Widget original() => SafeNetworkImage(
       source,
       fit: fit,
-      errorBuilder: (_, _, _) => const ColoredBox(
-        color: Color(0xFFF4F5F6),
-        child: Center(child: Icon(Icons.image_not_supported_outlined)),
-      ),
+      frameBuilder: frame,
+      errorBuilder: (_, _, _) => missing(),
+    );
+    if (variant == null) return original();
+    return SafeNetworkImage(
+      variant,
+      fit: fit,
+      frameBuilder: frame,
+      errorBuilder: (_, _, _) => original(),
     );
   }
 }
@@ -96,14 +315,13 @@ String globalShopOrderingNotice(
   AppController controller,
   GlobalCommerceCapabilities capabilities,
 ) {
+  if (!controller.commerceEnabled) return uiCopy(context, "当前版本仅支持浏览商品");
   if (capabilities.readOnly) return uiCopy(context, "商城维护中，请稍后再试");
   if (capabilities == GlobalCommerceCapabilities.unavailable) {
     return context.l10n.serviceUnavailable;
   }
   if (!capabilities.checkoutEnabled) return context.l10n.marketUnavailable;
-  return controller.commerceEnabled
-      ? context.l10n.paymentUnavailable
-      : uiCopy(context, "当前版本仅支持浏览商品");
+  return context.l10n.paymentUnavailable;
 }
 
 class GlobalShopNotice extends StatelessWidget {

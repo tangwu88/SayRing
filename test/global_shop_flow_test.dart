@@ -91,6 +91,8 @@ class _FlowController extends Fake implements AppController {
   final placed = <Map<String, Object?>>[];
   final afterSales = <Map<String, Object?>>[];
   final cartUpdates = <Map<String, Object?>>[];
+  final quotedPoints = <int>[];
+  final cart = _cart();
   final couponPages = <int>[];
   final pointPages = <int>[];
   Object? placeError;
@@ -110,7 +112,7 @@ class _FlowController extends Fake implements AppController {
   }
 
   @override
-  Future<Map<String, Object?>> loadGlobalShopCart() async => _cart();
+  Future<Map<String, Object?>> loadGlobalShopCart() async => cart;
 
   @override
   Future<Map<String, Object?>> loadGlobalShopOrder(String id) async => {
@@ -204,18 +206,21 @@ class _FlowController extends Fake implements AppController {
     String? couponClaimId,
     int pointCents = 0,
     String buyerRemark = '',
-  }) async => {
-    'quote': {
-      'fingerprint': _quoteFingerprint,
-      'currency': 'USD',
-      'currencyExponent': 2,
-      'subtotalCents': 2598,
-      'couponDiscountCents': 0,
-      'pointDiscountCents': 0,
-      'shippingCents': 0,
-      'payableCents': 2598,
-    },
-  };
+  }) async {
+    quotedPoints.add(pointCents);
+    return {
+      'quote': {
+        'fingerprint': _quoteFingerprint,
+        'currency': 'USD',
+        'currencyExponent': 2,
+        'subtotalCents': 2598,
+        'couponDiscountCents': 0,
+        'pointDiscountCents': 0,
+        'shippingCents': 0,
+        'payableCents': 2598 - pointCents,
+      },
+    };
+  }
 
   @override
   Future<Map<String, Object?>> placeGlobalShopOrder({
@@ -361,12 +366,88 @@ void main() {
       scale: 2,
     );
     expect(find.text('2 selected'), findsOneWidget);
+    final subtotal = find.byKey(const Key('shop-cart-subtotal'));
+    expect(
+      find.descendant(of: subtotal, matching: find.textContaining('25.98')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();
     expect(controller.cartUpdates.single, containsPair('quantity', 3));
+    expect(
+      find.descendant(of: subtotal, matching: find.textContaining('38.97')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'a selected cart line in a different currency cannot be totalled or submitted',
+    (tester) async {
+      final controller = _FlowController();
+      final item = (controller.cart['items'] as List).single as Map;
+      (item['sku'] as Map)['currency'] = 'CNY';
+      await _pump(tester, GlobalShopCartPage(controller: controller));
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('global-cart-checkout')))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('shop-cart-subtotal')),
+          matching: find.textContaining('25.98'),
+        ),
+        findsNothing,
+      );
+      expect(controller.quotedPoints, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'points edits expire the previous quote immediately and only valid amounts reprice',
+    (tester) async {
+      final controller = _FlowController();
+      await _pump(
+        tester,
+        GlobalShopCheckoutPage(
+          controller: controller,
+          items: _checkoutItems,
+          capabilities: GlobalCommerceCapabilities.fromJson(_capabilities()),
+        ),
+      );
+      final confirm = find.byKey(const Key('global-place-order'));
+      final amount = find.byKey(const Key('shop-confirm-amount'));
+      bool enabled() => tester.widget<FilledButton>(confirm).onPressed != null;
+      expect(controller.quotedPoints, [0]);
+      expect(enabled(), isTrue);
+      await tester.tap(find.byType(ExpansionTile));
+      await tester.pumpAndSettle();
+      final input = find.byKey(const Key('shop-point-input'));
+      await tester.ensureVisible(input);
+      await tester.enterText(input, '1');
+      await tester.pump();
+      expect(enabled(), isFalse);
+      expect(amount, findsNothing);
+      await tester.enterText(input, '1,23');
+      await tester.pump(const Duration(milliseconds: 410));
+      await tester.pumpAndSettle();
+      expect(controller.quotedPoints, [0, 123]);
+      expect(
+        find.descendant(of: amount, matching: find.textContaining('24.75')),
+        findsOneWidget,
+      );
+      expect(enabled(), isTrue);
+      await tester.enterText(input, '1.234');
+      await tester.pump(const Duration(milliseconds: 410));
+      expect(enabled(), isFalse);
+      expect(amount, findsNothing);
+      expect(controller.quotedPoints, [0, 123]);
+      expect(controller.placed, isEmpty);
+    },
+  );
 
   testWidgets(
     'unknown checkout result survives page restart and retries the same key',
@@ -523,6 +604,29 @@ void main() {
         find.byKey(const Key('global-address-save')),
       );
       expect(save.onPressed, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'English address editor keeps international calling codes and postal codes at 2x',
+    (tester) async {
+      final controller = _FlowController();
+      await _pump(
+        tester,
+        GlobalShopAddressEditPage(
+          controller: controller,
+          address: (await controller.loadGlobalShopAddresses()).first,
+          capabilities: GlobalCommerceCapabilities.fromJson(_capabilities()),
+          useForCheckout: true,
+        ),
+        size: const Size(375, 812),
+        scale: 2,
+      );
+      expect(find.text('+12025550123'), findsOneWidget);
+      expect(find.text('94105'), findsOneWidget);
+      expect(find.text('Save & use'), findsOneWidget);
+      expect(find.byKey(const Key('shop-paste-address')), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

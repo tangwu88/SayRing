@@ -6,11 +6,26 @@ class DevicePage extends StatelessWidget {
   final AppController controller;
 
   Future<void> _confirmUnbind(BuildContext context) async {
+    final device = controller.connectedDevice ?? controller.rememberedDevice;
+    if (device == null) return;
+    final owner = controller.ringExperienceOwner;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(uiCopy(context, "解绑设备？")),
-        content: Text(uiCopy(context, "解绑后将停止自动连接此设备。本机健康记录会保留。")),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              device.displayName,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(uiCopy(context, "解绑后将停止自动连接此设备。本机健康记录会保留。")),
+          ],
+        ),
+        scrollable: true,
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -24,7 +39,13 @@ class DevicePage extends StatelessWidget {
         ],
       ),
     );
-    if (confirmed == true) await controller.unbindDevice();
+    if (confirmed != true ||
+        !context.mounted ||
+        owner != controller.ringExperienceOwner) {
+      return;
+    }
+    final current = controller.connectedDevice ?? controller.rememberedDevice;
+    if (current?.id == device.id) await controller.unbindDevice();
   }
 
   @override
@@ -39,9 +60,54 @@ class DevicePage extends StatelessWidget {
       DeviceFeature.watchFaces,
       DeviceFeature.photoWatchFace,
     ].where(visibleFeatures.contains).toList(growable: false);
-    final primaryFeatures = _primaryFeatures
-        .where(visibleFeatures.contains)
-        .toList(growable: false);
+    final shortcuts = const [
+      DeviceFeature.findWatch,
+      DeviceFeature.camera,
+      DeviceFeature.alarms,
+      DeviceFeature.gestureControl,
+    ].where(visibleFeatures.contains).toList(growable: false);
+    final groups =
+        [
+              (
+                uiCopy(context, '健康与提醒'),
+                Icons.monitor_heart_outlined,
+                const [
+                  DeviceFeature.healthMonitoring,
+                  DeviceFeature.healthReminders,
+                  DeviceFeature.u19Pulse,
+                  DeviceFeature.healthAssessment,
+                ],
+              ),
+              (
+                uiCopy(context, '通话与通知'),
+                Icons.notifications_none_rounded,
+                const [
+                  DeviceFeature.callReminder,
+                  DeviceFeature.phoneCalls,
+                  DeviceFeature.contacts,
+                  DeviceFeature.notifications,
+                ],
+              ),
+              (
+                uiCopy(context, '日常与设置'),
+                Icons.tune_rounded,
+                const [
+                  DeviceFeature.weather,
+                  DeviceFeature.worldClock,
+                  DeviceFeature.screenDisplay,
+                  DeviceFeature.basicSettings,
+                ],
+              ),
+            ]
+            .map(
+              (g) => (
+                g.$1,
+                g.$2,
+                g.$3.where(visibleFeatures.contains).toList(growable: false),
+              ),
+            )
+            .where((g) => g.$3.isNotEmpty)
+            .toList(growable: false);
     return ListView(
       key: const Key('device-page'),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
@@ -53,7 +119,7 @@ class DevicePage extends StatelessWidget {
             decoration: BoxDecoration(
               color: Colors.white,
               border: Border.all(color: SaydianColors.line),
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(20),
             ),
             child: Column(
               children: [
@@ -63,7 +129,7 @@ class DevicePage extends StatelessWidget {
                       width: 64,
                       height: 64,
                       decoration: BoxDecoration(
-                        color: SaydianColors.canvas,
+                        color: SaydianColors.techBlueSoft,
                         borderRadius: BorderRadius.circular(24),
                       ),
                       alignment: Alignment.center,
@@ -92,7 +158,7 @@ class DevicePage extends StatelessWidget {
                                 softWrap: false,
                                 style: const TextStyle(
                                   color: SaydianColors.ink,
-                                  fontSize: 26,
+                                  fontSize: 23,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: -0.5,
                                 ),
@@ -129,8 +195,27 @@ class DevicePage extends StatelessWidget {
                 const SizedBox(height: 16),
                 if (connected != null) ...[
                   _BatteryBadge(battery: connected.effectiveBattery),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                 ],
+                if (controller.lastDeviceReadAt case final at?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        uiCopy(
+                          context,
+                          "上次同步 {p0}",
+                          parameters: [DateFormat('MM-dd HH:mm').format(at)],
+                        ),
+                        key: const Key('last-device-read'),
+                        style: const TextStyle(
+                          color: SaydianColors.muted,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  ),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -210,7 +295,9 @@ class DevicePage extends StatelessWidget {
                                       ),
                                     ),
                                     SizedBox(width: 8),
-                                    Text(uiCopy(context, "正在准备同步")),
+                                    Flexible(
+                                      child: Text(uiCopy(context, "正在准备同步")),
+                                    ),
                                   ],
                                 )
                               : controller.isDeviceHistorySyncing
@@ -265,7 +352,8 @@ class DevicePage extends StatelessWidget {
                         child:
                             controller.isDeviceReconnecting ||
                                 controller.isRingInitializationConnecting ||
-                                controller.isWearableRecovering
+                                (controller.isWearableRecovering &&
+                                    controller.wearableRecoveryMessage != null)
                             ? DeviceWaitStatus(
                                 connected: false,
                                 connectionMessage:
@@ -449,65 +537,37 @@ class DevicePage extends StatelessWidget {
         if (connected != null &&
             controller.deviceCapabilityState ==
                 DeviceCapabilityState.ready) ...[
+          if (shortcuts.isNotEmpty) ...[
+            _featureSection(
+              context,
+              context.l10n.deviceFeatures,
+              Icons.grid_view_rounded,
+              shortcuts,
+              // Only fill the spare fourth cell. Never replace a device control.
+              includeShop: shortcuts.length == 3 && controller.mallVisible,
+            ),
+            const SizedBox(height: 16),
+          ],
+          for (final (label, icon, features) in groups) ...[
+            _featureSection(context, label, icon, features),
+            const SizedBox(height: 16),
+          ],
           if (watchFaceFeatures.contains(DeviceFeature.watchFaces)) ...[
             _DeviceWatchFaceMarketStrip(controller: controller),
             const SizedBox(height: 16),
           ],
           if (watchFaceFeatures.isNotEmpty) ...[
-            _TechSectionHeading(
-              icon: Icons.palette_outlined,
-              title: context.l10n.personalizeWatch,
+            _featureSection(
+              context,
+              context.l10n.personalizeWatch,
+              Icons.palette_outlined,
+              watchFaceFeatures,
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                for (
-                  var index = 0;
-                  index < watchFaceFeatures.length;
-                  index++
-                ) ...[
-                  if (index > 0) const SizedBox(width: 12),
-                  Expanded(
-                    child: _deviceFeatureCard(
-                      context,
-                      watchFaceFeatures[index],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
           ],
-          if (primaryFeatures.isNotEmpty) ...[
-            _TechSectionHeading(
-              icon: Icons.grid_view_rounded,
-              title: context.l10n.deviceFeatures,
-            ),
-            const SizedBox(height: 10),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final textScale = MediaQuery.textScalerOf(context).scale(1);
-                final columns = textScale > 1.3 || constraints.maxWidth < 320
-                    ? 1
-                    : 2;
-                final width =
-                    (constraints.maxWidth - 12 * (columns - 1)) / columns;
-                return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    for (final feature in primaryFeatures)
-                      SizedBox(
-                        width: width,
-                        child: _deviceFeatureCard(context, feature),
-                      ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (watchFaceFeatures.isEmpty && primaryFeatures.isEmpty) ...[
+          if (watchFaceFeatures.isEmpty &&
+              shortcuts.isEmpty &&
+              groups.isEmpty) ...[
             InlineNotice(
               key: const Key('device-no-integrated-features'),
               message: devicePromptLabel(context, context.l10n.useWatch),
@@ -555,40 +615,97 @@ class DevicePage extends StatelessWidget {
             ],
           ),
         ),
+        if (connected == null && bound != null) ...[
+          const SizedBox(height: 10),
+          InlineNotice(
+            message: devicePromptLabel(context, context.l10n.syncNearbyHint),
+            icon: Icons.info_outline_rounded,
+            color: SaydianColors.blue,
+            compact: true,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _featureSection(
+    BuildContext context,
+    String title,
+    IconData icon,
+    List<DeviceFeature> features, {
+    bool includeShop = false,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _TechSectionHeading(icon: icon, title: title),
         const SizedBox(height: 10),
-        InlineNotice(
-          message: devicePromptLabel(context, context.l10n.syncNearbyHint),
-          icon: Icons.info_outline_rounded,
-          color: SaydianColors.blue,
-          compact: true,
+        LayoutBuilder(
+          builder: (context, box) {
+            final columns =
+                features.length < 2 ||
+                    box.maxWidth < 320 ||
+                    MediaQuery.textScalerOf(context).scale(1) > 1.3
+                ? 1
+                : 2;
+            final width = (box.maxWidth - 12 * (columns - 1)) / columns;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                for (final feature in features)
+                  SizedBox(
+                    width: width,
+                    child: _deviceFeatureCard(context, feature),
+                  ),
+                if (includeShop)
+                  SizedBox(
+                    width: width,
+                    child: _actionCard(
+                      context,
+                      key: const Key('device-mall-shortcut'),
+                      title: context.l10n.shop,
+                      icon: Icons.shopping_bag_outlined,
+                      color: SaydianColors.techBlue,
+                      onTap: () => _openShopHome(context, controller),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ],
     );
   }
 
-  static const _primaryFeatures = <DeviceFeature>[
-    DeviceFeature.basicSettings,
-    DeviceFeature.u19Pulse,
-    DeviceFeature.findWatch,
-    DeviceFeature.camera,
-    DeviceFeature.gestureControl,
-    DeviceFeature.callReminder,
-    DeviceFeature.phoneCalls,
-    DeviceFeature.contacts,
-    DeviceFeature.notifications,
-    DeviceFeature.alarms,
-    DeviceFeature.weather,
-    DeviceFeature.worldClock,
-    DeviceFeature.healthReminders,
-    DeviceFeature.healthMonitoring,
-    DeviceFeature.healthAssessment,
-    DeviceFeature.screenDisplay,
-  ];
-
   Widget _deviceFeatureCard(BuildContext context, DeviceFeature feature) {
     final availability = controller.availabilityFor(feature);
-    return Material(
+    return _actionCard(
+      context,
       key: Key('device-feature-${feature.wireName}'),
+      title:
+          feature == DeviceFeature.findWatch &&
+              controller.connectedDevice?.isWatch == true
+          ? uiCopy(context, '查找手表')
+          : context.l10n.deviceFeatureName(feature),
+      icon: _featureIcon(feature),
+      color: _featureColor(feature),
+      onTap: () => _openDeviceFeature(context, feature),
+      notice: availability.isReady ? null : availability.message,
+    );
+  }
+
+  Widget _actionCard(
+    BuildContext context, {
+    required Key key,
+    required String title,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+    String? notice,
+  }) {
+    return Material(
+      key: key,
       color: Colors.white,
       shape: RoundedRectangleBorder(
         side: const BorderSide(color: SaydianColors.line),
@@ -597,13 +714,11 @@ class DevicePage extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Semantics(
         button: true,
-        hint: availability.isReady
-            ? context.l10n.tapToOpen
-            : availability.message,
+        hint: notice ?? context.l10n.tapToOpen,
         child: InkWell(
-          onTap: () => _openDeviceFeature(context, feature),
+          onTap: onTap,
           child: Container(
-            constraints: const BoxConstraints(minHeight: 110),
+            constraints: const BoxConstraints(minHeight: 98),
             padding: const EdgeInsets.all(14),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -615,38 +730,31 @@ class DevicePage extends StatelessWidget {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: _featureColor(feature).withValues(alpha: 0.09),
+                        color: color.withValues(alpha: 0.09),
                         borderRadius: BorderRadius.circular(15),
                       ),
-                      child: Icon(
-                        _featureIcon(feature),
-                        color: _featureColor(feature),
-                        size: 25,
-                      ),
+                      child: Icon(icon, color: color, size: 25),
                     ),
                     const Spacer(),
                     const Icon(
                       Icons.arrow_outward_rounded,
                       size: 17,
-                      color: SaydianColors.outline,
+                      color: SaydianColors.muted,
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  feature == DeviceFeature.findWatch &&
-                          controller.connectedDevice?.isWatch == true
-                      ? uiCopy(context, '查找手表')
-                      : context.l10n.deviceFeatureName(feature),
+                  title,
                   style: const TextStyle(
-                    fontSize: 18,
+                    fontSize: 16,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (!availability.isReady) ...[
+                if (notice != null) ...[
                   const SizedBox(height: 4),
                   Text(
-                    availability.message,
+                    notice,
                     style: const TextStyle(
                       color: SaydianColors.muted,
                       fontSize: 15,
@@ -1284,17 +1392,8 @@ class _DeviceSearchPageState extends State<DeviceSearchPage>
   Future<void> _openShop() async {
     if (!widget.controller.mallVisible) return;
     await widget.controller.stopDeviceScan();
-    if (!mounted || !widget.controller.mallVisible) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        settings: const RouteSettings(name: 'shop-home'),
-        builder: (_) => ShopHomePage(
-          controller: widget.controller,
-          ordersPageBuilder: (_) =>
-              OrdersPage(controller: widget.controller, initialStatus: null),
-        ),
-      ),
-    );
+    if (!mounted) return;
+    await _openShopHome(context, widget.controller);
   }
 
   Future<void> _showSearchHelp() => showDialog<void>(

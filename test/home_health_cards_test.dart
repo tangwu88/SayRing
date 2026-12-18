@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -10,12 +11,15 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:saydian_app/domain/feature_models.dart';
 import 'package:saydian_app/domain/home_health_cards.dart';
 import 'package:saydian_app/domain/models.dart';
+import 'package:saydian_app/domain/read_only_health_features.dart';
+import 'package:saydian_app/domain/wellness_release_policy.dart';
 import 'package:saydian_app/services/api_client.dart';
 import 'package:saydian_app/services/app_controller.dart';
 import 'package:saydian_app/services/local_health_store.dart';
 import 'package:saydian_app/services/secure_vault.dart';
 import 'package:saydian_app/services/wearable_bridge.dart';
 import 'package:saydian_app/ui/app_theme.dart';
+import 'package:saydian_app/ui/health_trend_page.dart';
 import 'package:saydian_app/ui/home_health_cards_page.dart';
 import 'package:saydian_app/ui/pages.dart';
 
@@ -28,7 +32,10 @@ Session _session(String id) => Session(
   displayName: 'Test',
 );
 
-AppController _controller(MemorySessionVault vault) => AppController(
+AppController _controller(
+  MemorySessionVault vault, {
+  WellnessReleasePolicy? policy,
+}) => AppController(
   vault,
   SaydianApiClient(
     vault,
@@ -38,6 +45,7 @@ AppController _controller(MemorySessionVault vault) => AppController(
   ),
   MemoryHealthStore(),
   MethodChannelWearableBridge(),
+  healthReadPolicy: policy,
 );
 
 void _setRingMetrics(AppController controller, Set<HealthMetric> metrics) {
@@ -177,6 +185,23 @@ void main() {
         await showPage();
         expect(find.text('心率'), findsNothing);
         expect(controller.homeHealthCardMetrics, [HealthMetric.hrv]);
+        expect(find.text('压力'), findsNothing);
+        _setRingMetrics(controller, {HealthMetric.hrv, HealthMetric.stress});
+        await showPage();
+        expect(find.text('心率变异性（HRV）'), findsWidgets);
+        expect(find.text('压力'), findsWidgets);
+        expect(controller.homeHealthCardMetrics, [
+          HealthMetric.hrv,
+          HealthMetric.stress,
+        ]);
+        if (page == 'home') {
+          for (final metric in ['hrv', 'stress']) {
+            expect(
+              find.byKey(ValueKey('home-health-card-$metric')),
+              findsOneWidget,
+            );
+          }
+        }
         expect(
           controller.healthRecords,
           hasLength(HomeHealthCardLayout.defaultOrder.length),
@@ -184,6 +209,207 @@ void main() {
       },
     );
   }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+      'QRing $platform opens HRV and stress from home and all data without requiring a measurement',
+      (tester) async {
+        final readOnly = ReadOnlyHealthFeatures()
+          ..replace({
+            HealthMetric.hrv,
+            HealthMetric.stress,
+          }, const Duration(minutes: 5));
+        final c =
+            _controller(
+                MemorySessionVault(),
+                policy: WellnessReleasePolicy(
+                  enabled: platform == TargetPlatform.iOS,
+                  readOnlyFeatures: readOnly,
+                ),
+              )
+              ..connectedDevice = const DeviceInfo(id: 'qring:AA', name: 'R21')
+              ..deviceCapabilityState = DeviceCapabilityState.ready
+              ..capabilities = const DeviceCapabilities(
+                metrics: {HealthMetric.hrv, HealthMetric.stress},
+                manualMetrics: {},
+              );
+        addTearDown(c.dispose);
+        await tester.binding.setSurfaceSize(const Size(360, 780));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildSaydianTheme().copyWith(platform: platform),
+            home: Scaffold(body: DashboardPage(controller: c)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        Future<void> open(Finder target, HealthMetric metric) async {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+          final detail = find.byType(HealthTrendPage);
+          expect(tester.widget<HealthTrendPage>(detail).metric, metric);
+          expect(
+            find.byKey(ValueKey('health-measure-${metric.wireName}')),
+            findsNothing,
+          );
+          expect(c.latestByMetric[metric], isNull);
+          Navigator.of(tester.element(detail)).pop();
+          await tester.pumpAndSettle();
+        }
+
+        for (final metric in [HealthMetric.hrv, HealthMetric.stress]) {
+          await open(
+            find.byKey(ValueKey('home-health-card-${metric.wireName}')),
+            metric,
+          );
+        }
+        await tester.ensureVisible(find.text('全部数据'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('全部数据'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AllHealthDataPage), findsOneWidget);
+        expect(find.text('暂无测量记录'), findsNWidgets(2));
+        await open(find.text('心率变异性（HRV）'), HealthMetric.hrv);
+        await open(find.text('压力'), HealthMetric.stress);
+        readOnly.close();
+        if (platform == TargetPlatform.iOS) {
+          expect(c.homeHealthCardMetrics, isEmpty);
+        }
+        _setRingMetrics(c, {HealthMetric.heartRate});
+        expect(c.shouldShowHealthMetric(HealthMetric.stress), isFalse);
+        expect(c.shouldShowHealthMetric(HealthMetric.hrv), isFalse);
+      },
+    );
+  }
+
+  testWidgets(
+    'QRing HRV and stress retain the full reading time at 2x on a small phone',
+    (tester) async {
+      final c = _controller(MemorySessionVault());
+      addTearDown(c.dispose);
+      await tester.binding.setSurfaceSize(const Size(320, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      _setRingMetrics(c, {HealthMetric.hrv, HealthMetric.stress});
+      c.healthRecords = [
+        for (final metric in [HealthMetric.hrv, HealthMetric.stress])
+          HealthRecord(
+            id: 'qa-${metric.wireName}',
+            metric: metric,
+            measuredAt: DateTime(2026, 12, 10, 19, 23),
+            values: const {'value': 48},
+            unit: metric.defaultUnit,
+            timezone: 'UTC',
+            deviceId: c.connectedDevice!.id,
+            firmwareVersion: '',
+            quality: 'device_reported',
+            source: MeasurementSource.wearable,
+            rawVersion: 2,
+          ),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildSaydianTheme(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: AllHealthDataPage(controller: c),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final times = find.textContaining('12-10 19:23');
+      expect(times, findsNWidgets(2));
+      for (final element in times.evaluate()) {
+        final paragraph = element.findRenderObject()! as RenderParagraph;
+        expect(paragraph.didExceedMaxLines, isFalse);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'iOS edits from all data and keeps layout after restart per member',
+    (tester) async {
+      final vault = MemorySessionVault();
+      Future<AppController> launch(String owner) async {
+        final c = _controller(
+          vault,
+          policy: WellnessReleasePolicy(
+            enabled: true,
+            readOnlyFeatures: ReadOnlyHealthFeatures()
+              ..replace({
+                HealthMetric.hrv,
+                HealthMetric.bloodOxygen,
+              }, const Duration(minutes: 5)),
+          ),
+        )..session = _session(owner);
+        addTearDown(c.dispose);
+        _setRingMetrics(c, {
+          HealthMetric.heartRate,
+          HealthMetric.hrv,
+          HealthMetric.bloodOxygen,
+        });
+        await c.loadHomeHealthCards();
+        return c;
+      }
+
+      final c = await launch('ios-user');
+      final original = c.homeHealthCardMetrics;
+      expect(
+        original,
+        containsAll([HealthMetric.hrv, HealthMetric.bloodOxygen]),
+      );
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildSaydianTheme().copyWith(platform: TargetPlatform.iOS),
+          home: Scaffold(body: DashboardPage(controller: c)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('全部数据'));
+      await tap(find.byKey(const Key('edit-home-health-cards')));
+      final list = tester.widget<ReorderableListView>(
+        find.byKey(const Key('home-health-cards-reorder')),
+      );
+      list.onReorderItem!(original.indexOf(HealthMetric.hrv), 0);
+      await tester.pumpAndSettle();
+      await tap(
+        find.byKey(
+          ValueKey('hide-home-card-${HealthMetric.bloodOxygen.wireName}'),
+        ),
+      );
+      await tap(find.byKey(const Key('save-home-health-cards')));
+      expect(c.homeHealthCardMetrics.first, HealthMetric.hrv);
+      expect(
+        c.homeHealthCardMetrics,
+        isNot(contains(HealthMetric.bloodOxygen)),
+      );
+      expect(c.shouldShowHealthMetric(HealthMetric.bloodOxygen), isTrue);
+      expect(
+        (await launch('ios-user')).homeHealthCardMetrics,
+        c.homeHealthCardMetrics,
+      );
+      expect((await launch('other-user')).homeHealthCardMetrics, original);
+      await tap(find.byKey(const Key('edit-home-health-cards')));
+      await tap(find.byKey(const Key('reset-home-health-cards')));
+      await tap(find.byKey(const Key('save-home-health-cards')));
+      expect((await launch('ios-user')).homeHealthCardMetrics, original);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   test('defaults and corrupt schema preserve existing card order', () {
     expect(HomeHealthCardLayout().visible, HomeHealthCardLayout.defaultOrder);
@@ -378,8 +604,8 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('save-home-health-cards')));
     await tester.pumpAndSettle();
-    expect(find.text('设置未保存，请返回后重试'), findsOneWidget);
-    expect(find.text('编辑卡片'), findsOneWidget);
+    expect(find.text('设置未保存，请重试'), findsOneWidget);
+    expect(find.text('编辑首页'), findsOneWidget);
     expect(controller.homeHealthCardLayout.hidden, isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -510,14 +736,14 @@ void main() {
         find.byKey(const Key('edit-home-health-cards')),
       );
       await tester.pumpAndSettle();
-      expect(find.text('首页暂无卡片，点击编辑添加'), findsOneWidget);
+      expect(find.text('添加首页卡片'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('home-health-card-heart_rate')),
         findsNothing,
       );
       await tester.tap(find.byKey(const Key('edit-home-health-cards')));
       await tester.pumpAndSettle();
-      expect(find.text('编辑卡片'), findsOneWidget);
+      expect(find.text('编辑首页'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('show-home-card-heart_rate')),
         findsOneWidget,
