@@ -58,22 +58,26 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
     super.didChangeDependencies();
     final locale = Localizations.localeOf(context).toLanguageTag();
     if (locale != _locale) {
+      final switchingLanguage = _locale.isNotEmpty;
       _locale = locale;
-      unawaited(_loadCapabilities());
+      unawaited(_loadCapabilities(keepCode: switchingLanguage));
     }
   }
 
-  Future<void> _loadCapabilities() async {
+  Future<void> _loadCapabilities({bool keepCode = false}) async {
     final generation = ++_capabilityGeneration;
-    ++_generation;
     setState(() {
       _loading = true;
       _error = null;
+      // Require agreement to the reviewed documents for the displayed locale.
       _accepted = false;
-      _ageConfirmed = false;
       _capabilities = null;
-      _challenge = null;
-      _code.clear();
+      if (!keepCode) {
+        ++_generation;
+        _ageConfirmed = false;
+        _challenge = null;
+        _code.clear();
+      }
     });
     try {
       final value = await widget.controller.globalAuthCapabilities();
@@ -515,19 +519,30 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
           ),
       ],
     );
-    final urgentHelp = Align(
+    final headerActions = Align(
       alignment: Alignment.centerRight,
-      child: TextButton.icon(
-        key: const Key('login-urgent-help'),
-        onPressed: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const EmergencyHelpPage()),
-        ),
-        icon: const Icon(Icons.emergency_outlined),
-        label: Text(
-          Localizations.localeOf(context).languageCode == 'zh'
-              ? '急症求助'
-              : 'Urgent help',
-        ),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        children: [
+          TextButton.icon(
+            key: const Key('login-urgent-help'),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const EmergencyHelpPage(),
+              ),
+            ),
+            icon: const Icon(Icons.emergency_outlined),
+            label: Text(
+              Localizations.localeOf(context).languageCode == 'zh'
+                  ? '急症求助'
+                  : 'Urgent help',
+            ),
+          ),
+          GlobalLanguageButton(
+            key: const Key('code-login-language'),
+            enabled: !_busy,
+          ),
+        ],
       ),
     );
     return Scaffold(
@@ -543,17 +558,12 @@ class _GlobalCodeLoginPageState extends State<GlobalCodeLoginPage> {
                 if (compactHeader)
                   Row(
                     children: [
-                      const Expanded(
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: brand,
-                        ),
-                      ),
-                      urgentHelp,
+                      brand,
+                      Expanded(child: headerActions),
                     ],
                   )
                 else ...[
-                  urgentHelp,
+                  headerActions,
                   const Align(alignment: Alignment.centerLeft, child: brand),
                 ],
                 const SizedBox(height: 12),

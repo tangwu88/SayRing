@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saydian_app/domain/global_account.dart';
 import 'package:saydian_app/l10n/generated/app_localizations.dart';
+import 'package:saydian_app/l10n/global_locale_controller.dart';
 import 'package:saydian_app/services/api_client.dart';
 import 'package:saydian_app/services/app_controller.dart';
 import 'package:saydian_app/ui/brand_assets.dart';
@@ -33,6 +35,8 @@ class CodeLoginController extends Fake implements AppController {
   bool loginEmailAvailable = false;
   bool emailAutoRegistrationAvailable = false;
   int codeLoginCalls = 0;
+  int codeRetryAfter = 0;
+  String? codeLoginLocale;
 
   @override
   bool get supportsLocalOnlyUse => localOnlySupported;
@@ -108,10 +112,10 @@ class CodeLoginController extends Fake implements AppController {
     required String locale,
   }) async {
     requested = identity;
-    return const VerificationChallenge(
+    return VerificationChallenge(
       id: 'synthetic-challenge',
       expiresIn: 300,
-      retryAfter: 0,
+      retryAfter: codeRetryAfter,
       maskedIdentifier: '+86********000',
     );
   }
@@ -127,6 +131,7 @@ class CodeLoginController extends Fake implements AppController {
     bool ageConfirmed = false,
   }) async {
     codeLoginCalls++;
+    codeLoginLocale = locale;
     expect(challenge.id, 'synthetic-challenge');
     expect(code, '123456');
     expect(consentVersion, 'reviewed-test-v1');
@@ -217,7 +222,182 @@ class WechatCodeLoginController extends CodeLoginController {
   }
 }
 
+Future<void> _pumpLanguageLogin(
+  WidgetTester tester,
+  CodeLoginController controller,
+  GlobalLocaleController locale, {
+  double textScale = 1,
+}) => tester.pumpWidget(
+  GlobalLocaleScope(
+    controller: locale,
+    child: ListenableBuilder(
+      listenable: locale,
+      builder: (context, child) => MaterialApp(
+        theme: buildSaydianTheme(),
+        locale: locale.locale,
+        supportedLocales: GlobalLocaleController.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: child,
+      ),
+      child: GlobalCodeLoginPage(controller: controller),
+    ),
+  ),
+);
+
 void main() {
+  testWidgets(
+    'login switches in both directions at large text size and restores the selection',
+    (tester) async {
+      tester.view
+        ..physicalSize = const Size(320, 700)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      FlutterSecureStorage.setMockInitialValues({});
+      final locale = GlobalLocaleController(
+        systemLocale: () => const Locale('en'),
+      );
+      await locale.load();
+      final controller = CodeLoginController();
+      await _pumpLanguageLogin(tester, controller, locale, textScale: 2);
+      await tester.pumpAndSettle();
+      final contact = find.byKey(const Key('code-login-contact'));
+      final password = find.byKey(const Key('code-login-password'));
+      final language = find.byKey(const Key('code-login-language'));
+      await tester.enterText(contact, '13800000000');
+      await tester.enterText(password, 'test-password');
+
+      for (final (tag, name, label) in [
+        ('zh-Hans', '简体中文', '密码'),
+        ('en', 'English', 'Password'),
+      ]) {
+        await tester.ensureVisible(language);
+        await tester.pumpAndSettle();
+        await tester.tap(language);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('global-language-zh-Hans')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('global-language-en')), findsOneWidget);
+        await tester.tap(find.byKey(Key('global-language-$tag')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: language, matching: find.text(name)),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<TextField>(contact).controller?.text,
+          '13800000000',
+        );
+        final passwordField = tester.widget<TextField>(password);
+        expect(passwordField.controller?.text, 'test-password');
+        expect(passwordField.decoration?.labelText, label);
+      }
+      expect(controller.capabilityRequests, 3);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      locale.dispose();
+
+      final restarted = GlobalLocaleController(
+        systemLocale: () => const Locale('zh', 'CN'),
+      );
+      await restarted.load();
+      restarted.refreshSystemLocale();
+      await _pumpLanguageLogin(tester, controller, restarted);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: language, matching: find.text('English')),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<TextField>(password).decoration?.labelText,
+        'Password',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      restarted.dispose();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
+  testWidgets(
+    'login keeps a pending code and reloads the agreement on a language change',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final locale = GlobalLocaleController(initialLocale: const Locale('en'));
+      final controller = CodeLoginController()..codeRetryAfter = 60;
+      await _pumpLanguageLogin(tester, controller, locale);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('code-login-contact')),
+        '13800000000',
+      );
+      await tester.tap(find.byKey(const Key('code-login-mode')));
+      await tester.pumpAndSettle();
+      final consent = find.byKey(const Key('code-login-consent'));
+      final age = find.byKey(const Key('code-login-minimum-age'));
+      for (final choice in [age, consent]) {
+        await tester.ensureVisible(choice);
+        await tester.tap(choice);
+        await tester.pumpAndSettle();
+      }
+      final send = find.byKey(const Key('code-login-send'));
+      await tester.ensureVisible(send);
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      final code = find.byKey(const Key('code-login-code'));
+      await tester.enterText(code, '123456');
+
+      final language = find.byKey(const Key('code-login-language'));
+      await tester.scrollUntilVisible(
+        language,
+        -180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(language);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('global-language-zh-Hans')));
+      await tester.pumpAndSettle();
+      expect(controller.capabilityRequests, 2);
+      expect(tester.widget<TextField>(code).controller?.text, '123456');
+      expect(tester.widget<TextButton>(send).onPressed, isNull);
+      await tester.scrollUntilVisible(
+        consent,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(age).value, isTrue);
+      expect(tester.widget<CheckboxListTile>(consent).value, isFalse);
+      await tester.tap(consent);
+      await tester.pumpAndSettle();
+      final submit = find.byKey(const Key('code-login-submit'));
+      await tester.scrollUntilVisible(
+        submit,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(controller.codeLoginCalls, 1);
+      expect(controller.codeLoginLocale, 'zh-Hans');
+      await tester.pumpWidget(const SizedBox.shrink());
+      locale.dispose();
+    },
+  );
+
   testWidgets(
     'verified email code signs in and advertises automatic registration only from capability',
     (tester) async {

@@ -1,5 +1,7 @@
 # 修改与测试记录索引
 
+- [2026-12-26 Say Ring 登录页支持手动选择语言](SAY-RING-LOGIN-LANGUAGE-20261226.md)
+
 - [2026-12-18 Say Ring 1.0.21（1387）App Store 等待审核，手动发布](SAY-RING-APPSTORE-1387-20261218.md)
 
 - [2026-12-18 Say Ring 1.0.21（1386）已加入 TestFlight 内部测试组](SAY-RING-TESTFLIGHT-1386-20261218.md)

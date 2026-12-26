@@ -17,7 +17,8 @@ abstract interface class GlobalLocaleStore {
 class SecureGlobalLocaleStore implements GlobalLocaleStore {
   const SecureGlobalLocaleStore();
 
-  static const key = 'sayring.global.locale.v1';
+  // The previous key may contain a locale chosen by older app defaults.
+  static const key = 'sayring.global.manual_locale.v1';
   static const FlutterSecureStorage _storage = safeSecureStorage;
 
   @override
@@ -80,22 +81,35 @@ class GlobalLocaleController extends ChangeNotifier {
   static Locale resolveSystemLocale(Locale value) =>
       normalize(value.toLanguageTag()) ?? defaultLocale;
 
-  // 不读取旧版固定中文偏好。升级、冷启动与系统变化采用同一规则。
   Future<void> load() async {
     _hasApplicationHost = true;
-    refreshSystemLocale();
+    if (_disposed || !_followsSystem) return;
+    Locale? saved;
+    try {
+      saved = normalize(await _store.read());
+    } catch (_) {
+      // The login page remains usable if the system store is unavailable.
+    }
+    if (_disposed || !_followsSystem) return;
+    if (saved == null) {
+      refreshSystemLocale();
+      return;
+    }
+    _followsSystem = false;
+    _updateLocale(saved);
   }
 
   void refreshSystemLocale() {
     if (_disposed || !_followsSystem) return;
-    final next = resolveSystemLocale(_systemLocale());
-    if (next != _locale) {
-      _locale = next;
-      notifyListeners();
-    }
+    _updateLocale(resolveSystemLocale(_systemLocale()));
   }
 
-  // 保留供现有显式测试宿主使用的接口；产品没有手动语言入口。
+  void _updateLocale(Locale next) {
+    if (next == _locale) return;
+    _locale = next;
+    notifyListeners();
+  }
+
   Future<bool> setLocale(Locale value) {
     final supported = normalize(value.toLanguageTag());
     if (supported == null || _disposed) return Future.value(false);
@@ -104,8 +118,7 @@ class GlobalLocaleController extends ChangeNotifier {
         await _store.write(supported.toLanguageTag());
         if (!_disposed) {
           _followsSystem = false;
-          _locale = supported;
-          notifyListeners();
+          _updateLocale(supported);
         }
         return true;
       } catch (_) {
@@ -146,10 +159,23 @@ extension SaydianLocalizedContext on BuildContext {
 }
 
 class GlobalLanguageButton extends StatelessWidget {
-  const GlobalLanguageButton({super.key});
+  const GlobalLanguageButton({super.key, this.enabled = true});
+
+  final bool enabled;
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) {
+    final controller = GlobalLocaleScope.maybeOf(context);
+    if (controller == null) return const SizedBox.shrink();
+    return Tooltip(
+      message: context.l10n.language,
+      child: TextButton.icon(
+        onPressed: enabled ? () => showGlobalLanguagePicker(context) : null,
+        icon: const Icon(Icons.language),
+        label: Text(controller.languageName),
+      ),
+    );
+  }
 }
 
 Future<void> showGlobalLanguagePicker(BuildContext context) async {
@@ -173,6 +199,7 @@ Future<void> showGlobalLanguagePicker(BuildContext context) async {
             for (final locale in GlobalLocaleController.supportedLocales)
               ListTile(
                 key: ValueKey('global-language-${locale.toLanguageTag()}'),
+                selected: locale == controller.locale,
                 title: Text(
                   GlobalLocaleController.names[locale.toLanguageTag()]!,
                 ),

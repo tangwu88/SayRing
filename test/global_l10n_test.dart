@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saydian_app/l10n/generated/app_localizations.dart';
 import 'package:saydian_app/l10n/global_locale_controller.dart';
@@ -50,15 +51,13 @@ void main() {
     test(
       'system ${item.$1.toLanguageTag()} resolves to ${item.$2} before storage',
       () async {
-        final store = MemoryLocaleStore()..value = 'zh-Hans';
         final c = GlobalLocaleController(
-          store: store,
+          store: MemoryLocaleStore(),
           systemLocale: () => item.$1,
         );
         expect(c.locale.toLanguageTag(), item.$2);
         await c.load();
         expect(c.locale.toLanguageTag(), item.$2);
-        expect(store.value, 'zh-Hans');
         c.dispose();
       },
     );
@@ -66,11 +65,11 @@ void main() {
   test(
     'upgraded fixed Chinese preference does not override system and resumes follow changes',
     () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'sayring.global.locale.v1': 'zh-Hans',
+      });
       var system = const Locale('en');
-      final c = GlobalLocaleController(
-        store: MemoryLocaleStore()..value = 'zh-Hans',
-        systemLocale: () => system,
-      );
+      final c = GlobalLocaleController(systemLocale: () => system);
       await c.load();
       expect(c.locale, const Locale('en'));
       system = const Locale('zh', 'CN');
@@ -190,7 +189,6 @@ void main() {
                   child: Scaffold(
                     body: Column(
                       children: [
-                        const GlobalLanguageButton(),
                         Text(uiCopy(context, '生理周期')),
                         Text(
                           uiCopy(
@@ -210,7 +208,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Cycle tracking'), findsOneWidget);
         expect(find.text('Connected to 张{p1}. 原始报告不翻译'), findsOneWidget);
-        expect(find.byIcon(Icons.language), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
         c.dispose();
