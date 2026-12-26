@@ -1,5 +1,7 @@
 # 修改与测试记录索引
 
+- [2026-12-26 Say Ring 1.0.22（1389）iPhone 15 Pro Max 复测及 App Store 送审进度](SAY-RING-APPSTORE-1389-20261226.md)
+
 - [2026-12-26 Say Ring 登录页支持手动选择语言](SAY-RING-LOGIN-LANGUAGE-20261226.md)
 
 - [2026-12-18 Say Ring 1.0.21（1387）App Store 等待审核，手动发布](SAY-RING-APPSTORE-1387-20261218.md)
