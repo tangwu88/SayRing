@@ -53,3 +53,27 @@ python3 "$qa_dir/verify-ios-local.py"
 ```
 
 提交使用 `[skip ci]`，避免触发会生成 Android 包的双端工作流。验证结果以本机记录为准。 [GitHub Actions 说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs)
+
+## 15 Pro Max 真机复测
+
+2026-12-26，北京时间。真机为 iPhone 15 Pro Max，iOS 27.2.1。核对上述 IPA 的 SHA-256、包名、版本号和签名后，解包用 `xcrun devicectl device install app` 安装。安装前的应用列表中没有 Say Ring 条目。安装后从同一部手机读回 `cn.saydian.ring 1.0.21 (1388)`，启动成功。
+
+| 核对项 | 真机结果 |
+|---|---|
+| 登录页和冷启动 | 首轮自动化没找到登录页语言入口。后续确认 App 已进入有会员信息的设备流程。保留当前会话，在已登录状态结束并重启 App，三项底部导航仍为英文。登录页双向切换、表单保留和语言还原由 iOS 平台的 Flutter 界面用例覆盖。 |
+| U19S 连接 | 英文设备页显示 U19S 与 `Connected`。结束 App 进程后重新打开，回到设备页读回 U19S 和 `Connected`。 |
+| 英文详情 | 核对健康、设备和我的三个入口，以及全部健康数据、血压、心率、血氧、睡眠、心血管、健康监测、设备信息、设备设置、单位、账户和关于。等待设备回包后核对 `Automatic heart rate`、`Automatic blood oxygen`、`Scheduled blood pressure`、`24-hour time` 和 `Watch language and time`。设备设置首轮命中部分可见的辅助功能元素，随后先滚到完整卡片再点进详情复核。 |
+| 电量旁白 | 1388 的可见电量文字为英文，旁白标签中的 `充电状态未知` 仍是中文。补齐该状态和 `低电状态` 的英文映射，在 Device 页的电量辅助功能节点上增加回归断言。 |
+
+英文布局的首轮离线渲染在读取语言偏好时等待原生安全存储。为测试宿主补上模拟存储后，430 点宽度的标准与两倍字号各渲染 115 个英文场景，通过布局检查。
+
+真机测试使用独立 XCUITest 辅助应用，触发的是页面导航、读取与 App 冷启动。结束后移除辅助应用，再次读回和启动 Say Ring 1388。本机证据位于 `build/login-language-20261226/iphone15pm/`。
+
+13:29–13:31，电量旁白、双语与设备提示的定向回归 29 项通过，静态分析无问题。上海时区的 Flutter 全量测试 2757 项通过，两个字号的英文布局再次通过。修复源码以相同 iOS 配置完成 Debug 和 Profile 无签名编译，读回本机验证构建号 1389。
+
+```sh
+flutter test --no-pub -r expanded test/global_l10n_test.dart test/global_localized_pages_test.dart test/device_prompt_wording_test.dart test/global_code_login_page_test.dart
+flutter test --no-pub -r expanded test/qring_device_profile_visual_test.dart test/global_l10n_test.dart test/device_prompt_wording_test.dart
+flutter analyze --no-pub
+TZ=Asia/Shanghai flutter test --no-pub -r expanded
+```

@@ -515,6 +515,7 @@ const legacyUiEnglish = <String, String>{
   "伦敦": "London",
   "位置（户外运动轨迹）": "Location (outdoor workout route)",
   "低密度脂蛋白": "LDL",
+  "低电状态": "Low battery",
   "低落": "Low",
   "低风险": "Lower risk",
   "体动": "Movement",
@@ -620,6 +621,7 @@ const legacyUiEnglish = <String, String>{
   "允许通知": "Allow notifications",
   "充电中": "Charging",
   "充电状态": "Charging status",
+  "充电状态未知": "Charging status unknown",
   "先为戒指充电唤醒，再放在手机旁重新搜索。":
       "Charge your ring to wake it, then place it beside your phone and search again.",
   "先确认戒指仍已连接、场景已确认，目标 App 在前台。":

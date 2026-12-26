@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saydian_app/domain/models.dart';
 import 'package:saydian_app/domain/read_only_health_features.dart';
@@ -83,6 +84,7 @@ void main() {
       // Match the application host for units formatted outside a widget.
       tester.binding.platformDispatcher.localeTestValue = const Locale(locale);
       addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+      FlutterSecureStorage.setMockInitialValues({});
       await GlobalLocaleController.instance.load();
       const platform = String.fromEnvironment(
         'REFERENCE_PLATFORM',

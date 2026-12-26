@@ -48,13 +48,14 @@ Future<void> _pump(
   Widget page, {
   double width = 390,
   double textScale = 1,
+  Locale locale = const Locale('zh'),
 }) async {
   await tester.binding.setSurfaceSize(Size(width, 844));
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
     MaterialApp(
       theme: buildSaydianTheme(),
-      locale: const Locale('zh'),
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       builder: (context, child) => MediaQuery(
@@ -160,6 +161,38 @@ void main() {
     expect(find.byKey(const Key('device-battery-fill')), findsNothing);
     expect(find.byIcon(Icons.question_mark_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('English U19 battery accessibility announces charge status', (
+    tester,
+  ) async {
+    final controller = _controller();
+    addTearDown(controller.dispose);
+    for (final (state, expected) in [
+      (DeviceBatteryChargeState.unknown, 'Charging status unknown'),
+      (DeviceBatteryChargeState.lowPressureDeprecated, 'Low battery'),
+    ]) {
+      controller.connectedDevice = DeviceInfo(
+        id: 'urion:synthetic-watch',
+        name: 'U19S',
+        battery: DeviceBatteryInfo(
+          value: 49,
+          scale: 100,
+          isPercent: true,
+          chargeState: state,
+          updatedAt: DateTime.now(),
+        ),
+      );
+      await _pump(
+        tester,
+        DevicePage(controller: controller),
+        locale: const Locale('en'),
+      );
+      final battery = tester.getSemantics(
+        find.byKey(const Key('device-battery-level')),
+      );
+      expect(battery.label, contains('Device battery 49%, $expected'));
+    }
   });
 
   testWidgets('the device card labels only a fresh charging report', (
