@@ -17,9 +17,9 @@
 
 正式分发 IPA 验证了 Apple Distribution 签名、版本 `1.0.22 (1389)`、两项二进制 UUID 与真机测试归档一致。文件为 29,123,448 字节，SHA-256 为 `da2147826fd80727a07580ef04dbfda55d162ce91b5f60618b17e21966ce185e`。中英文更新文字与审核备注保存在同一构建目录。
 
-15:05:12，Xcode 返回 `Upload succeeded`、`Uploaded Runner` 和 `EXPORT SUCCEEDED`，并显示上传包已开始在 Apple 处理。16 个框架缺少 dSYM，可能影响这些框架的崩溃符号解析。当前以 Apple 上传完成回执为准，等待审核后台回读。
+15:05:12，Xcode 返回 `Upload succeeded`、`Uploaded Runner` 和 `EXPORT SUCCEEDED`，并显示上传包已开始在 Apple 处理。16 个框架缺少 dSYM，可能影响这些框架的崩溃符号解析。
 
-审核后台的 Chrome 会话登录在 `Hong Kong Saydian Technology Limited`，团队菜单仅显示该组织。打开 Apple ID 6816549943 的分发页返回访问错误。下一步由有 Say Ring 权限的 `Mpcms Beijing` 账号登录后，建立或打开 iOS 1.0.22 草稿，选取已处理的 1389，并回读手动发布设置和送审回执。
+审核后台的 Chrome 会话登录在 `Hong Kong Saydian Technology Limited`，团队菜单仅显示该组织。打开 Apple ID 6816549943 的分发页返回访问错误。随后按用户指定切换到内置浏览器，核对 `Mpcms Beijing` 团队和 Say Ring 的应用记录，继续送审。
 
 ```zsh
 release_dir="$PWD/build/ios-appstore-1389-20261226"
@@ -28,3 +28,9 @@ xcodebuild -exportArchive -archivePath "$release_dir/SayRing-1.0.22-1389.xcarchi
   -exportOptionsPlist "$release_dir/Export-AppStore-upload.plist" \
   -exportPath "$release_dir/appstore-upload" -allowProvisioningUpdates
 ```
+
+## 18:06 苹果上架审核回执
+
+- 在 1.0.21 已可分发的应用记录内创建 iOS 1.0.22 草稿。沿用简体中文商店本地化，保存登录语言和英文电量旁白的更新文字，并在保留的审核资料中补充这两项的复测路径。
+- 选中已处理完成的正式构建 1389。核对与 1387 的运行源码差异仅涉及三份语言相关文件，应用仍在 174 个地区供应，法国为唯一未供应地区。按原配置提交标准加密和法国分发选「否」，缺少出口合规证明的提示消失。保存后读回版本、构建及「手动发布此版本」。
+- App Store Connect 于 2026-12-26 18:06（北京时间）显示「已提交 1 个项目」。审核详情的唯一项目为 iOS App 1.0.22（1389），状态为「等待审核」。审核通过并显示「等待开发者发布」后再手动发布。[苹果审核回执](https://appstoreconnect.apple.com/apps/6816549943/distribution/reviewsubmissions/details/232c800b-a052-4bc9-a386-341c05f04b4c)
