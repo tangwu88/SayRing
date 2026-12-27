@@ -1,4 +1,4 @@
-# Say Ring 1.0.22（1389）真机复测与苹果送审
+# Say Ring 1.0.22（1389）真机复测、苹果送审与上线
 
 2026-12-26，北京时间。目标为 Mpcms Beijing 团队的 Say Ring，Apple ID 6816549943，包名 `cn.saydian.ring`。中国区和美国区公开商店读回 1.0.21，因此这次用 1.0.22 作为送审版本，构建号为 1389。
 
@@ -34,3 +34,8 @@ xcodebuild -exportArchive -archivePath "$release_dir/SayRing-1.0.22-1389.xcarchi
 - 在 1.0.21 已可分发的应用记录内创建 iOS 1.0.22 草稿。沿用简体中文商店本地化，保存登录语言和英文电量旁白的更新文字，并在保留的审核资料中补充这两项的复测路径。
 - 选中已处理完成的正式构建 1389。核对与 1387 的运行源码差异仅涉及三份语言相关文件，应用仍在 174 个地区供应，法国为唯一未供应地区。按原配置提交标准加密和法国分发选「否」，缺少出口合规证明的提示消失。保存后读回版本、构建及「手动发布此版本」。
 - App Store Connect 于 2026-12-26 18:06（北京时间）显示「已提交 1 个项目」。审核详情的唯一项目为 iOS App 1.0.22（1389），状态为「等待审核」。审核通过并显示「等待开发者发布」后再手动发布。[苹果审核回执](https://appstoreconnect.apple.com/apps/6816549943/distribution/reviewsubmissions/details/232c800b-a052-4bc9-a386-341c05f04b4c)
+
+## 12 月 27 日公开上线核验
+
+- App Store Connect 审核详情显示构建 1389「已批准」。分发页读回 iOS 1.0.22「可分发」，版本发布选项为「手动发布此版本」。[分发页](https://appstoreconnect.apple.com/apps/6816549943/distribution/ios/version/deliverable)
+- 09:38（北京时间），两区公开商店仍返回 1.0.21。12:36 通过 Apple 公开查询按 `id=6816549943` 分别核对中国区和美国区，两区均返回包名 `cn.saydian.ring`、版本 1.0.22 和发布时间 `2026-12-27T01:34:42Z`（北京时间 09:34:42）。中国区公开页面也显示 1.0.22 及本次更新说明。核验完成后结束定时跟进。[中国区 App Store](https://apps.apple.com/cn/app/say-ring/id6816549943) · [美国区 App Store](https://apps.apple.com/us/app/say-ring/id6816549943)
